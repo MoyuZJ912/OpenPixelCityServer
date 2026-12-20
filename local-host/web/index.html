@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>指尖像素城 · 本地启动壳</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  /* The canvas owns the full viewport. Its backing-store size is raised by
+     preload.js (devicePixelRatio/renderDpr) while this CSS size stays unchanged,
+     so the game is sharp and touch coordinates still use CSS pixels. */
+  #GameCanvas {
+    position: fixed; left: 0; top: 0; width: 100%; height: 100%;
+    display: block; background: #000; touch-action: none; outline: none;
+  }
+  #bootPanel {
+    position: fixed; left: 0; top: 0; right: 0; max-height: 45%; z-index: 9000;
+    background: rgba(8, 12, 20, .94); color: #9fe3a0; font: 11px/1.45 ui-monospace, Menlo, Consolas, monospace;
+    padding: 6px 8px; box-sizing: border-box; overflow: hidden; display: none;
+    border-bottom: 1px solid rgba(159, 227, 160, .25);
+  }
+  #bootStatus { white-space: pre-wrap; word-break: break-all; max-height: 100px; overflow: hidden; }
+  #bootLog {
+    white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow: auto;
+    margin: 4px 0 0; padding: 0; color: #cfe8cf;
+  }
+  #bootToggle {
+    display: none; position: fixed; right: 6px; top: 6px; z-index: 9001;
+    font: 11px ui-monospace, monospace; background: rgba(20, 30, 40, .9);
+    color: #9fe3a0; border: 1px solid #31533a; border-radius: 4px; padding: 3px 6px;
+  }
+  /* Default after entry: no diagnostic UI over the game. */
+  body.logs #bootPanel, body.logs #bootToggle { display: block; }
+  /* A failed boot must be visible even when logs were not requested or clean=1. */
+  body.boot-error #bootPanel, body.boot-error #bootToggle { display: block !important; z-index: 10001; }
+  body.boot-error #bootPanel { border-bottom: 2px solid #ff6b6b; color: #ffd0d0; }
+  body.boot-collapsed #bootPanel { display: none !important; }
+
+  /* Account gate: shown before shim/preload/require/game are loaded. */
+  #gate {
+    position: fixed; inset: 0; z-index: 10000; display: flex; align-items: center; justify-content: center;
+    padding: 16px; padding-top: max(16px, env(safe-area-inset-top)); box-sizing: border-box;
+    background: radial-gradient(circle at 50% 18%, rgba(24, 56, 38, .55), rgba(3, 7, 11, .97) 62%);
+    color: #e8f5e9; font: 13px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+    overflow: auto;
+  }
+  #gate[hidden] { display: none !important; }
+  .gate-card {
+    width: min(96vw, 560px); max-height: calc(100vh - 32px); overflow: auto;
+    background: rgba(11, 19, 26, .98); border: 1px solid #2b4c3b; border-radius: 14px;
+    padding: 16px; box-sizing: border-box;
+    box-shadow: 0 18px 60px rgba(0, 0, 0, .55);
+  }
+  .gate-card h1 { margin: 0 0 6px; font-size: 18px; font-weight: 700; color: #f1fff6; }
+  .gate-desc { margin: 0 0 12px; color: #a9c3b2; font-size: 12px; line-height: 1.55; }
+  .account-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+  .account-item {
+    display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px;
+    border: 1px solid #263d30; border-radius: 10px; background: #0b141c; cursor: pointer;
+  }
+  .account-item.selected { border-color: #58d68d; background: #10231a; }
+  .account-item input { margin: 3px 0 0; accent-color: #58d68d; flex: 0 0 auto; }
+  .account-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+  .account-ops { display: flex; flex-direction: column; gap: 4px; flex: 0 0 auto; align-items: flex-end; }
+  .gate-card button.account-del {
+    font-size: 11px; padding: 4px 8px; border-color: #5c2a2a; background: #261214; color: #ffb4b4;
+  }
+  .gate-card button.account-del-confirm {
+    font-size: 11px; padding: 4px 8px; border-color: #c0392b; background: #7b1e1e; color: #fff;
+  }
+  .gate-card button.account-del-cancel {
+    font-size: 11px; padding: 4px 8px;
+  }
+  .account-label { font-size: 14px; color: #e8f5e9; word-break: break-all; }
+  .account-meta { font-size: 11px; color: #7da18c; word-break: break-all; }
+  .account-players { font-size: 11px; color: #b7d7c2; white-space: pre-wrap; word-break: break-all; }
+  .account-empty { color: #7da18c; font-size: 12px; padding: 8px 0; }
+  .gate-new { display: flex; gap: 8px; margin: 8px 0; }
+  .gate-new input {
+    flex: 1; min-width: 0; font: 13px system-ui, sans-serif; color: #e8f5e9;
+    background: #081018; border: 1px solid #2b4c3b; border-radius: 8px; padding: 10px;
+  }
+  .gate-card button {
+    font: 13px system-ui, sans-serif; color: #dff5e6; background: #10231a;
+    border: 1px solid #2b4c3b; border-radius: 8px; padding: 10px 12px; cursor: pointer;
+  }
+  .gate-card button:active { filter: brightness(1.15); }
+  .gate-card button.primary { background: #1f6f46; border-color: #3fa86c; color: #f1fff6; font-weight: 600; }
+  .gate-card button:disabled { opacity: .45; cursor: default; }
+  .gate-actions { display: flex; gap: 8px; margin-top: 8px; }
+  .gate-actions button { flex: 1; }
+  .gate-error { color: #ffb4b4; font-size: 11px; white-space: pre-wrap; min-height: 0; margin-top: 4px; }
+  .gate-note { color: #ffd28a; font-size: 11px; white-space: pre-wrap; min-height: 0; margin-top: 4px; }
+  .gate-diag {
+    color: #7da18c; font-size: 10px; line-height: 1.55; margin-top: 10px;
+    border-top: 1px solid #1d3127; padding-top: 8px; word-break: break-all;
+  }
+  .gate-hint { color: #7da18c; font-size: 10px; line-height: 1.5; margin: 6px 0 0; }
+  @media (max-width: 420px) {
+    .gate-card { padding: 12px; }
+    .gate-card h1 { font-size: 16px; }
+    .gate-new { flex-direction: column; }
+    .gate-new button { width: 100%; }
+  }
+</style>
+</head>
+<body>
+<canvas id="GameCanvas"></canvas>
+<div id="bootPanel">
+  <div id="bootStatus">启动壳: 准备中…</div>
+  <pre id="bootLog"></pre>
+</div>
+<button id="bootToggle" type="button">LOG</button>
+
+<div id="gate" hidden>
+  <section class="gate-card" role="dialog" aria-modal="true" aria-labelledby="gateTitle">
+    <h1 id="gateTitle">进入账号</h1>
+    <p class="gate-desc">选择本地账号或已有存档。新账号进入游戏后会创建角色并走新手引导；每个账号可以有多个角色存档。</p>
+    <div id="accountList" class="account-list" role="radiogroup" aria-label="账号与存档"></div>
+    <div class="gate-new">
+      <input id="newLabel" type="text" maxlength="16" placeholder="账号 / 角色名（留空自动生成）" autocomplete="off">
+      <button id="createAccount" type="button">新建账号</button>
+    </div>
+    <div id="gateError" class="gate-error" role="alert"></div>
+    <div id="gateNote" class="gate-note" role="status"></div>
+    <div class="gate-actions">
+      <button id="enterGame" type="button" class="primary">进入游戏</button>
+      <button id="refreshAccounts" type="button">刷新列表</button>
+    </div>
+    <div id="gateDiag" class="gate-diag"></div>
+    <p class="gate-hint">刷新页面会回到这里，可切换账号。需要启动日志时在地址后加 <code>?logs=1</code>；本账号门不会读取或显示 token。</p>
+  </section>
+</div>
+<script type="module" src="/web/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,2220 @@
+{
+  "generatedAt": "2026-12-20T07:23:21.591Z",
+  "files": {
+    "protocol": "<game-root>/_meta/xkpro.decoded.json",
+    "groups": [
+      "core",
+      "battle",
+      "social",
+      "economy"
+    ]
+  },
+  "perGroup": {
+    "core": {
+      "ok": true,
+      "registerReached": 40
+    },
+    "battle": {
+      "ok": true,
+      "registerReached": 30
+    },
+    "social": {
+      "ok": true,
+      "registerReached": 54
+    },
+    "economy": {
+      "ok": true,
+      "registerReached": 45
+    }
+  },
+  "counts": {
+    "registeredTotal": 169,
+    "distinctIds": 168,
+    "byStatus": {
+      "implemented": 151,
+      "partial": 18
+    },
+    "byGroup": {
+      "core": 40,
+      "battle": 30,
+      "social": 54,
+      "economy": 45
+    },
+    "byPath": {
+      "systems/core/player.js": 18,
+      "systems/core/bag.js": 3,
+      "systems/core/hero.js": 9,
+      "systems/core/task.js": 4,
+      "systems/core/mail.js": 5,
+      "systems/core/sign.js": 1,
+      "systems/battle/dungeon.js": 6,
+      "systems/battle/realm.js": 5,
+      "systems/battle/pass.js": 1,
+      "systems/battle/stage.js": 5,
+      "systems/battle/arena.js": 5,
+      "systems/battle/boss.js": 3,
+      "systems/battle/expedition.js": 5,
+      "systems/social/index.js": 54,
+      "systems/economy/mj.js": 26,
+      "systems/economy/sign.js": 7,
+      "systems/economy/wish.js": 5,
+      "systems/economy/shops.js": 2,
+      "systems/economy/charge.js": 3,
+      "systems/economy/battlepass.js": 2
+    },
+    "duplicateCount": 1,
+    "notInC1Count": 0,
+    "wsAuthRegisteredCount": 0,
+    "pushRegisteredCount": 0,
+    "outOfAssignmentCount": 48,
+    "suspiciousNoCtxCount": 1,
+    "suspiciousNoPlayerStateCount": 18
+  },
+  "duplicates": [
+    {
+      "id": 11804,
+      "first": {
+        "group": "core",
+        "path": "systems/core/sign.js",
+        "status": "partial",
+        "note": "八日签到领取（s4i5gn_cfg[2][1] 奖励真实入货币/背包，按天去重；不校验活动开放期与领取顺序）"
+      },
+      "second": {
+        "group": "economy",
+        "path": "systems/economy/sign.js",
+        "status": "implemented",
+        "note": "八日签到领取；写 state+发奖"
+      }
+    }
+  ],
+  "notInC1": [],
+  "wsAuthRegistered": [],
+  "pushRegistered": [],
+  "outOfAssignment": [
+    {
+      "id": 15300,
+      "registeredBy": "social",
+      "assignedTo": "battle",
+      "path": "systems/social/index.js"
+    },
+    {
+      "id": 15301,
+      "registeredBy": "social",
+      "assignedTo": "core",
+      "path": "systems/social/index.js"
+    },
+    {
+      "id": 15302,
+      "registeredBy": "social",
+      "assignedTo": "core",
+      "path": "systems/social/index.js"
+    },
+    {
+      "id": 15303,
+      "registeredBy": "social",
+      "assignedTo": "core",
+      "path": "systems/social/index.js"
+    },
+    {
+      "id": 15304,
+      "registeredBy": "social",
+      "assignedTo": "core",
+      "path": "systems/social/index.js"
+    },
+    {
+      "id": 15305,
+      "registeredBy": "social",
+      "assignedTo": "battle",
+      "path": "systems/social/index.js"
+    },
+    {
+      "id": 15307,
+      "registeredBy": "social",
+      "assignedTo": "core",
+      "path": "systems/social/index.js"
+    },
+    {
+      "id": 15308,
+      "registeredBy": "social",
+      "assignedTo": "core",
+      "path": "systems/social/index.js"
+    },
+    {
+      "id": 15310,
+      "registeredBy": "social",
+      "assignedTo": "battle",
+      "path": "systems/social/index.js"
+    },
+    {
+      "id": 15311,
+      "registeredBy": "social",
+      "assignedTo": "battle",
+      "path": "systems/social/index.js"
+    },
+    {
+      "id": 15312,
+      "registeredBy": "social",
+      "assignedTo": "battle",
+      "path": "systems/social/index.js"
+    },
+    {
+      "id": 15313,
+      "registeredBy": "social",
+      "assignedTo": "battle",
+      "path": "systems/social/index.js"
+    },
+    {
+      "id": 15317,
+      "registeredBy": "social",
+      "assignedTo": "core",
+      "path": "systems/social/index.js"
+    },
+    {
+      "id": 15318,
+      "registeredBy": "social",
+      "assignedTo": "core",
+      "path": "systems/social/index.js"
+    },
+    {
+      "id": 15319,
+      "registeredBy": "social",
+      "assignedTo": "core",
+      "path": "systems/social/index.js"
+    },
+    {
+      "id": 15321,
+      "registeredBy": "social",
+      "assignedTo": "battle",
+      "path": "systems/social/index.js"
+    },
+    {
+      "id": 15323,
+      "registeredBy": "social",
+      "assignedTo": "core",
+      "path": "systems/social/index.js"
+    },
+    {
+      "id": 15325,
+      "registeredBy": "social",
+      "assignedTo": "core",
+      "path": "systems/social/index.js"
+    },
+    {
+      "id": 15335,
+      "registeredBy": "social",
+      "assignedTo": "core",
+      "path": "systems/social/index.js"
+    },
+    {
+      "id": 15336,
+      "registeredBy": "social",
+      "assignedTo": "core",
+      "path": "systems/social/index.js"
+    },
+    {
+      "id": 15338,
+      "registeredBy": "social",
+      "assignedTo": "battle",
+      "path": "systems/social/index.js"
+    },
+    {
+      "id": 15340,
+      "registeredBy": "social",
+      "assignedTo": "battle",
+      "path": "systems/social/index.js"
+    },
+    {
+      "id": 15342,
+      "registeredBy": "social",
+      "assignedTo": "battle",
+      "path": "systems/social/index.js"
+    },
+    {
+      "id": 15346,
+      "registeredBy": "social",
+      "assignedTo": "battle",
+      "path": "systems/social/index.js"
+    },
+    {
+      "id": 15000,
+      "registeredBy": "social",
+      "assignedTo": "battle",
+      "path": "systems/social/index.js"
+    },
+    {
+      "id": 15002,
+      "registeredBy": "social",
+      "assignedTo": "core",
+      "path": "systems/social/index.js"
+    },
+    {
+      "id": 15003,
+      "registeredBy": "social",
+      "assignedTo": "battle",
+      "path": "systems/social/index.js"
+    },
+    {
+      "id": 15005,
+      "registeredBy": "social",
+      "assignedTo": "core",
+      "path": "systems/social/index.js"
+    },
+    {
+      "id": 15006,
+      "registeredBy": "social",
+      "assignedTo": "battle",
+      "path": "systems/social/index.js"
+    },
+    {
+      "id": 15007,
+      "registeredBy": "social",
+      "assignedTo": "battle",
+      "path": "systems/social/index.js"
+    },
+    {
+      "id": 15008,
+      "registeredBy": "social",
+      "assignedTo": "core",
+      "path": "systems/social/index.js"
+    },
+    {
+      "id": 15009,
+      "registeredBy": "social",
+      "assignedTo": "core",
+      "path": "systems/social/index.js"
+    },
+    {
+      "id": 15010,
+      "registeredBy": "social",
+      "assignedTo": "core",
+      "path": "systems/social/index.js"
+    },
+    {
+      "id": 15011,
+      "registeredBy": "social",
+      "assignedTo": "battle",
+      "path": "systems/social/index.js"
+    },
+    {
+      "id": 15012,
+      "registeredBy": "social",
+      "assignedTo": "core",
+      "path": "systems/social/index.js"
+    },
+    {
+      "id": 15013,
+      "registeredBy": "social",
+      "assignedTo": "battle",
+      "path": "systems/social/index.js"
+    },
+    {
+      "id": 15014,
+      "registeredBy": "social",
+      "assignedTo": "core",
+      "path": "systems/social/index.js"
+    },
+    {
+      "id": 18107,
+      "registeredBy": "economy",
+      "assignedTo": "social",
+      "path": "systems/economy/mj.js"
+    },
+    {
+      "id": 18108,
+      "registeredBy": "economy",
+      "assignedTo": "battle",
+      "path": "systems/economy/mj.js"
+    },
+    {
+      "id": 18110,
+      "registeredBy": "economy",
+      "assignedTo": "social",
+      "path": "systems/economy/mj.js"
+    },
+    {
+      "id": 18111,
+      "registeredBy": "economy",
+      "assignedTo": "social",
+      "path": "systems/economy/mj.js"
+    },
+    {
+      "id": 18113,
+      "registeredBy": "economy",
+      "assignedTo": "core",
+      "path": "systems/economy/mj.js"
+    },
+    {
+      "id": 18115,
+      "registeredBy": "economy",
+      "assignedTo": "battle",
+      "path": "systems/economy/mj.js"
+    },
+    {
+      "id": 18119,
+      "registeredBy": "economy",
+      "assignedTo": "core",
+      "path": "systems/economy/mj.js"
+    },
+    {
+      "id": 18121,
+      "registeredBy": "economy",
+      "assignedTo": "social",
+      "path": "systems/economy/mj.js"
+    },
+    {
+      "id": 18125,
+      "registeredBy": "economy",
+      "assignedTo": "social",
+      "path": "systems/economy/mj.js"
+    },
+    {
+      "id": 18126,
+      "registeredBy": "economy",
+      "assignedTo": "social",
+      "path": "systems/economy/mj.js"
+    },
+    {
+      "id": 11804,
+      "registeredBy": "economy",
+      "assignedTo": "core",
+      "path": "systems/economy/sign.js"
+    }
+  ],
+  "suspiciousNoCtx": [
+    {
+      "id": 21100,
+      "group": "economy",
+      "path": "systems/economy/charge.js",
+      "note": "充值订单查询；本地返回成功",
+      "src": "async () => ({ c2o3de: 1, m2s3g: \"ok\" })"
+    }
+  ],
+  "suspiciousNoPlayerState": [
+    {
+      "id": 11116,
+      "group": "core",
+      "path": "systems/core/player.js",
+      "note": "历史充值总额（state.core.charge）",
+      "src": "function chargeTotal(ctx) {\n  const r = needPlayer(ctx);\n  if (!r) return null;\n  if (r.changed) saveIf(ctx, r.changed);\n  return { c2h3arge: toInt(r.core.charge, 0) };\n}"
+    },
+    {
+      "id": 10101,
+      "group": "core",
+      "path": "systems/core/player.js",
+      "note": "主城世界等级/状态",
+      "src": "function worldStatus(ctx) {\n  const r = needPlayer(ctx);\n  if (!r) return null;\n  if (r.changed) saveIf(ctx, r.changed);\n  const world = r.core.world || {};\n  return {\n    w2o3rld_lev: toInt(world.level, 1),\n    c2_3dan_status: toInt(world.danStatus, 0),\n    c2_3compete_status: toInt(world.competeStatus, 0),\n  };\n}"
+    },
+    {
+      "id": 11717,
+      "group": "core",
+      "path": "systems/core/player.js",
+      "note": "读客户端设置",
+      "src": "function getSetting(ctx) {\n  const r = needPlayer(ctx);\n  if (!r) return { s2e3tting: \"{}\" };\n  if (r.changed) saveIf(ctx, r.changed);\n  return { s2e3tting: String(r.core.profile.settings ?? \"{}\") };\n}"
+    },
+    {
+      "id": 11705,
+      "group": "core",
+      "path": "systems/core/player.js",
+      "note": "形象列表",
+      "src": "function figureList(ctx) {\n  const r = needPlayer(ctx);\n  if (!r) return null;\n  if (r.changed) saveIf(ctx, r.changed);\n  const p = r.core.profile;\n  const ids = new Set((p.ownedFigures || []).map((x) => toInt(x, 0)));\n  ids.add(toInt(p.figureId, 0));\n  return {\n    f2i3gure_id: toInt(p.figureId, 0),\n    f2i3gures: [...ids].map((id) => ({ f2i3gure_id: id, c2o3nd_1: 1, c2o3nd_2: 1 })),\n  };\n}"
+    },
+    {
+      "id": 11721,
+      "group": "core",
+      "path": "systems/core/player.js",
+      "note": "展示设置列表",
+      "src": "function showSettings(ctx) {\n  const r = needPlayer(ctx);\n  if (!r) return null;\n  if (r.changed) saveIf(ctx, r.changed);\n  const sets = r.core.profile.showSets || {};\n  return {\n    s2h3ow: Object.keys(sets)\n      .map((k) => ({ t2y3pe: toInt(k, 0), l2i3st: (sets[k] || []).map((id) => ({ i2d: String(id) })) }))\n      .filter((x) => x.l2i3st.length > 0),\n  };\n}"
+    },
+    {
+      "id": 11701,
+      "group": "core",
+      "path": "systems/core/player.js",
+      "note": "展示数据读取",
+      "src": "function showList(ctx) {\n  const r = needPlayer(ctx);\n  if (!r) return null;\n  if (r.changed) saveIf(ctx, r.changed);\n  return {\n    s2h3ows: (r.core.profile.shows || []).map((s) => ({\n      k2e3y: toInt(s.k2e3y, 0),\n      v2a3l: String(s.v2a3l ?? \"\"),\n    })),\n  };\n}"
+    },
+    {
+      "id": 11702,
+      "group": "core",
+      "path": "systems/core/player.js",
+      "note": "展示数据读取",
+      "src": "function showList(ctx) {\n  const r = needPlayer(ctx);\n  if (!r) return null;\n  if (r.changed) saveIf(ctx, r.changed);\n  return {\n    s2h3ows: (r.core.profile.shows || []).map((s) => ({\n      k2e3y: toInt(s.k2e3y, 0),\n      v2a3l: String(s.v2a3l ?? \"\"),\n    })),\n  };\n}"
+    },
+    {
+      "id": 16030,
+      "group": "core",
+      "path": "systems/core/task.js",
+      "note": "主线引导任务列表（main_task_cfg + state.core.tasks.guide）",
+      "src": "function guideTaskList(ctx) {\n  const r = need(ctx);\n  if (!r) return null;\n  const { core } = r;\n  let changed = r.changed;\n  const cfg = readConfigTable(ctx, \"main_task_cfg\");\n  const group = cfg && cfg[\"2\"];\n  const tasks = [];\n  if (group && typeof group === \"object\") {\n    const rows = Object.values(group)\n      .filter((row) => row && row.t2a3sk_id !== undefined)\n      .sort((a, b) => toInt(a.t2a3sk_id, 0) - toInt(b.t2a3sk_id, 0));\n    for (const row of rows) {\n      const id = toInt(row.t"
+    },
+    {
+      "id": 16100,
+      "group": "core",
+      "path": "systems/core/task.js",
+      "note": "每日活跃任务列表（t4a5sk_cfg[2] + 每日重置；登录任务自动完成）",
+      "src": "function activityTaskList(ctx) {\n  const r = need(ctx);\n  if (!r) return null;\n  const { core } = r;\n  let changed = r.changed;\n  if (ensureActivity(ctx, core)) changed = true;\n  const out = buildActivityView(ctx, core);\n  if (changed) save(ctx, true);\n  return out;\n}"
+    },
+    {
+      "id": 11401,
+      "group": "core",
+      "path": "systems/core/mail.js",
+      "note": "邮件列表（state.core.mails，含欢迎邮件与测试邮件）",
+      "src": "function mailList(ctx) {\n  const r = need(ctx);\n  if (!r) return null;\n  if (r.changed) save(ctx, r.changed);\n  return { s2i3gn: 0, m2a3ils: r.core.mails.list.map(mailView) };\n}"
+    },
+    {
+      "id": 15300,
+      "group": "social",
+      "path": "systems/social/index.js",
+      "note": "读我的公会信息；无公会时返回默认空壳（g2u3ild_id=0/name=''）",
+      "src": "(ctx) => {\n      const env = begin(ctx);\n      if (!env) return {};\n      const guild = guildOfPlayer(env.db, env.player);\n      if (!guild) {\n        persist(ctx, env);\n        return {};\n      }\n      const me = memberOf(guild, env.player.id);\n      const info = {\n        g2u3ild_id: guild.id,\n        n2a3me: guild.name,\n        l2e3v: clampInt(guild.level, 0, 255),\n        e2x3p: Math.max(0, asInt(guild.exp, 0)),\n        b2o3ard: guild.board,\n        l2e3ader_name: guild.leaderName,\n        l"
+    },
+    {
+      "id": 15306,
+      "group": "social",
+      "path": "systems/social/index.js",
+      "note": "公会列表（读）",
+      "src": "(ctx) => {\n      const env = begin(ctx);\n      if (!env) return { g2u3ild_list: [] };\n      const list = Object.values(env.db.guilds)\n        .sort((a, b) => guildScore(b) - guildScore(a) || a.id - b.id)\n        .slice(0, MAX_GUILD_LIST)\n        .map((g) => guildListItem(env.db, g, env.ps));\n      persist(ctx, env);\n      return { g2u3ild_list: list };\n    }"
+    },
+    {
+      "id": 15321,
+      "group": "social",
+      "path": "systems/social/index.js",
+      "note": "读公会等级/经验",
+      "src": "(ctx) => {\n      const env = begin(ctx);\n      if (!env) return { l2e3v: 0, e2x3p: 0 };\n      const guild = guildOfPlayer(env.db, env.player);\n      persist(ctx, env);\n      return guild ? { l2e3v: clampInt(guild.level, 0, 255), e2x3p: guild.exp } : { l2e3v: 0, e2x3p: 0 };\n    }"
+    },
+    {
+      "id": 15340,
+      "group": "social",
+      "path": "systems/social/index.js",
+      "note": "公会日志（读）",
+      "src": "(ctx) => {\n      const env = begin(ctx);\n      if (!env) return { g2u3ild_log_list: [] };\n      const guild = guildOfPlayer(env.db, env.player);\n      persist(ctx, env);\n      return { g2u3ild_log_list: guild ? guildLogItemsFull(guild) : [] };\n    }"
+    },
+    {
+      "id": 15342,
+      "group": "social",
+      "path": "systems/social/index.js",
+      "note": "公会过期/离开次数（本地无过期限制，返回 0）",
+      "src": "(ctx) => {\n      const env = begin(ctx);\n      if (!env) return { e2x3pire_time: 0, l2e3ave_times: 0 };\n      persist(ctx, env);\n      return { e2x3pire_time: 0, l2e3ave_times: 0 };\n    }"
+    },
+    {
+      "id": 15346,
+      "group": "social",
+      "path": "systems/social/index.js",
+      "note": "读公会成员数/上限",
+      "src": "(ctx) => {\n      const env = begin(ctx);\n      if (!env) return { m2e3m_num: 0, m2a3x_mem_num: 0 };\n      const guild = guildOfPlayer(env.db, env.player);\n      persist(ctx, env);\n      return guild\n        ? {\n            m2e3m_num: clampInt(guild.members.length, 0, 65535),\n            m2a3x_mem_num: clampInt(guild.maxMembers, 0, 65535),\n          }\n        : { m2e3m_num: 0, m2a3x_mem_num: 0 };\n    }"
+    },
+    {
+      "id": 15651,
+      "group": "social",
+      "path": "systems/social/index.js",
+      "note": "公会积分榜（读）；按公会建设值/等级/贡献排序",
+      "src": "(ctx) => {\n      const env = begin(ctx);\n      if (!env) return { l2i3st: [], s2e3lf_rank: 0, s2e3lf_point: 0 };\n      const ranked = rankedGuilds(env.db);\n      const list = ranked.slice(0, MAX_GUILD_LIST).map((g, idx) =>\n        item(15651, \"l2i3st\", {\n          g2u3ild_id: g.id,\n          g2u3ild_name: g.name,\n          f2l3ag: clampInt(g.flagId, -128, 127),\n          s2r3v_id: 0,\n          f2c: Math.max(0, asInt(g.fc, 0)),\n          c2o3lor: 0,\n          i2n2it_pos: idx + 1,\n          r2a3nk"
+    },
+    {
+      "id": 15676,
+      "group": "social",
+      "path": "systems/social/index.js",
+      "note": "公会荣耀榜（读）；按本地真实公会建设数据排序",
+      "src": "(ctx) => {\n      const env = begin(ctx);\n      if (!env) return { l2i3st: [], s2e3lf_guild_id: 0, s2e3lf_guild_name: \"\", s2e3lf_flag: 0, s2e3lf_srv_id: 0, s2e3lf_rank: 0, s2e3lf_val: 0, s2e3lf_glory: 0 };\n      const ranked = rankedGuilds(env.db);\n      const list = ranked.slice(0, MAX_GUILD_LIST).map((g, idx) =>\n        item(15676, \"l2i3st\", {\n          g2u3ild_id: g.id,\n          g2u3ild_name: g.name,\n          f2l3ag: clampInt(g.flagId, -128, 127),\n          s2r3v_id: 0,\n          r2a3nk: idx"
+    }
+  ],
+  "coverageDiff": {
+    "coverageRegistered": 168,
+    "mineRegistered": 168,
+    "onlyMine": [],
+    "onlyCov": [],
+    "statusMismatch": [],
+    "pathMismatch": []
+  },
+  "handlers": [
+    {
+      "id": 11101,
+      "group": "core",
+      "status": "implemented",
+      "path": "systems/core/player.js",
+      "note": "玩家全量信息（真实 state.core）",
+      "srcLen": 2863,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 11112,
+      "group": "core",
+      "status": "implemented",
+      "path": "systems/core/player.js",
+      "note": "升级界面读取",
+      "srcLen": 168,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 11116,
+      "group": "core",
+      "status": "implemented",
+      "path": "systems/core/player.js",
+      "note": "历史充值总额（state.core.charge）",
+      "srcLen": 170,
+      "usesCtx": true,
+      "usesPlayerState": false
+    },
+    {
+      "id": 10101,
+      "group": "core",
+      "status": "implemented",
+      "path": "systems/core/player.js",
+      "note": "主城世界等级/状态",
+      "srcLen": 316,
+      "usesCtx": true,
+      "usesPlayerState": false
+    },
+    {
+      "id": 11713,
+      "group": "core",
+      "status": "implemented",
+      "path": "systems/core/player.js",
+      "note": "改名，写 player.name 与改名次数",
+      "srcLen": 542,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 11717,
+      "group": "core",
+      "status": "implemented",
+      "path": "systems/core/player.js",
+      "note": "读客户端设置",
+      "srcLen": 201,
+      "usesCtx": true,
+      "usesPlayerState": false
+    },
+    {
+      "id": 11718,
+      "group": "core",
+      "status": "implemented",
+      "path": "systems/core/player.js",
+      "note": "写客户端设置",
+      "srcLen": 321,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 11705,
+      "group": "core",
+      "status": "implemented",
+      "path": "systems/core/player.js",
+      "note": "形象列表",
+      "srcLen": 394,
+      "usesCtx": true,
+      "usesPlayerState": false
+    },
+    {
+      "id": 11706,
+      "group": "core",
+      "status": "partial",
+      "path": "systems/core/player.js",
+      "note": "切换形象并持久化；不校验是否已拥有该形象",
+      "srcLen": 489,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 11708,
+      "group": "core",
+      "status": "partial",
+      "path": "systems/core/player.js",
+      "note": "切换头像并持久化；不校验头像来源/拥有",
+      "srcLen": 482,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 11710,
+      "group": "core",
+      "status": "partial",
+      "path": "systems/core/player.js",
+      "note": "切换头像框并持久化；不校验来源/拥有",
+      "srcLen": 569,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 11712,
+      "group": "core",
+      "status": "partial",
+      "path": "systems/core/player.js",
+      "note": "切换称号并持久化；不校验来源/拥有",
+      "srcLen": 568,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 11704,
+      "group": "core",
+      "status": "partial",
+      "path": "systems/core/player.js",
+      "note": "切换气泡并持久化；不校验来源/拥有",
+      "srcLen": 579,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 11721,
+      "group": "core",
+      "status": "implemented",
+      "path": "systems/core/player.js",
+      "note": "展示设置列表",
+      "srcLen": 363,
+      "usesCtx": true,
+      "usesPlayerState": false
+    },
+    {
+      "id": 11722,
+      "group": "core",
+      "status": "partial",
+      "path": "systems/core/player.js",
+      "note": "写入展示项；不校验该展示项是否已拥有",
+      "srcLen": 567,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 11701,
+      "group": "core",
+      "status": "implemented",
+      "path": "systems/core/player.js",
+      "note": "展示数据读取",
+      "srcLen": 268,
+      "usesCtx": true,
+      "usesPlayerState": false
+    },
+    {
+      "id": 11702,
+      "group": "core",
+      "status": "implemented",
+      "path": "systems/core/player.js",
+      "note": "展示数据读取",
+      "srcLen": 268,
+      "usesCtx": true,
+      "usesPlayerState": false
+    },
+    {
+      "id": 11723,
+      "group": "core",
+      "status": "implemented",
+      "path": "systems/core/player.js",
+      "note": "保存自定义头像 URL",
+      "srcLen": 367,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 11301,
+      "group": "core",
+      "status": "implemented",
+      "path": "systems/core/bag.js",
+      "note": "按页签读取真实背包",
+      "srcLen": 423,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 11305,
+      "group": "core",
+      "status": "partial",
+      "path": "systems/core/bag.js",
+      "note": "使用道具：礼包/宝箱按 g4i5ft_cfg 随机发奖、体力秘药加体力；其他可使用道具返回失败（不消费）",
+      "srcLen": 1747,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 11312,
+      "group": "core",
+      "status": "implemented",
+      "path": "systems/core/bag.js",
+      "note": "按 base_id 查询持有数量",
+      "srcLen": 641,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 12000,
+      "group": "core",
+      "status": "implemented",
+      "path": "systems/core/hero.js",
+      "note": "英雄列表（真实 state.core.heroes）",
+      "srcLen": 268,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 12001,
+      "group": "core",
+      "status": "implemented",
+      "path": "systems/core/hero.js",
+      "note": "单个英雄详情",
+      "srcLen": 223,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 12003,
+      "group": "core",
+      "status": "implemented",
+      "path": "systems/core/hero.js",
+      "note": "消耗 h2e3ro_exp 升级英雄，写后可从 12001 读回",
+      "srcLen": 951,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 12012,
+      "group": "core",
+      "status": "partial",
+      "path": "systems/core/hero.js",
+      "note": "英雄升星；按客户端 c2o3st_ids 扣材料，c2o3st_ids 为空时未按星数表强制扣费",
+      "srcLen": 1636,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 12031,
+      "group": "core",
+      "status": "implemented",
+      "path": "systems/core/hero.js",
+      "note": "装备升级，消耗 h4e5ro_equip_cfg 配置的等级材料",
+      "srcLen": 1507,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 12032,
+      "group": "core",
+      "status": "implemented",
+      "path": "systems/core/hero.js",
+      "note": "穿戴装备（背包→英雄）",
+      "srcLen": 1667,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 12033,
+      "group": "core",
+      "status": "implemented",
+      "path": "systems/core/hero.js",
+      "note": "卸下装备（英雄→背包）",
+      "srcLen": 837,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 12039,
+      "group": "core",
+      "status": "implemented",
+      "path": "systems/core/hero.js",
+      "note": "两个英雄同部位交换装备",
+      "srcLen": 1097,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 12040,
+      "group": "core",
+      "status": "implemented",
+      "path": "systems/core/hero.js",
+      "note": "批量穿戴装备",
+      "srcLen": 1458,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 16030,
+      "group": "core",
+      "status": "implemented",
+      "path": "systems/core/task.js",
+      "note": "主线引导任务列表（main_task_cfg + state.core.tasks.guide）",
+      "srcLen": 946,
+      "usesCtx": true,
+      "usesPlayerState": false
+    },
+    {
+      "id": 16031,
+      "group": "core",
+      "status": "implemented",
+      "path": "systems/core/task.js",
+      "note": "主线引导任务领奖（按 g2a3in 发奖）",
+      "srcLen": 955,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 16100,
+      "group": "core",
+      "status": "implemented",
+      "path": "systems/core/task.js",
+      "note": "每日活跃任务列表（t4a5sk_cfg[2] + 每日重置；登录任务自动完成）",
+      "srcLen": 268,
+      "usesCtx": true,
+      "usesPlayerState": false
+    },
+    {
+      "id": 16101,
+      "group": "core",
+      "status": "implemented",
+      "path": "systems/core/task.js",
+      "note": "每日/每周活跃任务领奖（按 n2o3rmal_gain 发奖并累计活跃度）",
+      "srcLen": 1687,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 11401,
+      "group": "core",
+      "status": "implemented",
+      "path": "systems/core/mail.js",
+      "note": "邮件列表（state.core.mails，含欢迎邮件与测试邮件）",
+      "srcLen": 177,
+      "usesCtx": true,
+      "usesPlayerState": false
+    },
+    {
+      "id": 11402,
+      "group": "core",
+      "status": "implemented",
+      "path": "systems/core/mail.js",
+      "note": "标记已读",
+      "srcLen": 461,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 11403,
+      "group": "core",
+      "status": "implemented",
+      "path": "systems/core/mail.js",
+      "note": "打开单封邮件并置已读",
+      "srcLen": 321,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 11404,
+      "group": "core",
+      "status": "implemented",
+      "path": "systems/core/mail.js",
+      "note": "领取附件（物品进背包、资产进货币，不重复领取）",
+      "srcLen": 1191,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 11405,
+      "group": "core",
+      "status": "implemented",
+      "path": "systems/core/mail.js",
+      "note": "按类型删除邮件（保留有未领取附件的邮件）",
+      "srcLen": 716,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 11804,
+      "group": "core",
+      "status": "partial",
+      "path": "systems/core/sign.js",
+      "note": "八日签到领取（s4i5gn_cfg[2][1] 奖励真实入货币/背包，按天去重；不校验活动开放期与领取顺序）",
+      "srcLen": 1000,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 16800,
+      "group": "battle",
+      "status": "implemented",
+      "path": "systems/battle/dungeon.js",
+      "note": "地下城列表，真实状态",
+      "srcLen": 816,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 16802,
+      "group": "battle",
+      "status": "implemented",
+      "path": "systems/battle/dungeon.js",
+      "note": "开始地下城战斗，写 guard/battle_times 并推 16803",
+      "srcLen": 1600,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 16805,
+      "group": "battle",
+      "status": "implemented",
+      "path": "systems/battle/dungeon.js",
+      "note": "领取地下城守关奖励，写 r2e3ward",
+      "srcLen": 778,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 16806,
+      "group": "battle",
+      "status": "partial",
+      "path": "systems/battle/dungeon.js",
+      "note": "单机占位：返回空战报列表",
+      "srcLen": 86,
+      "usesCtx": true,
+      "usesPlayerState": false
+    },
+    {
+      "id": 16807,
+      "group": "battle",
+      "status": "implemented",
+      "path": "systems/battle/dungeon.js",
+      "note": "领取地下城每日奖励，写 i2s3_daily",
+      "srcLen": 228,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 16824,
+      "group": "battle",
+      "status": "implemented",
+      "path": "systems/battle/dungeon.js",
+      "note": "扫荡地下城/试炼，写扫荡次数与 guard",
+      "srcLen": 1960,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 16850,
+      "group": "battle",
+      "status": "implemented",
+      "path": "systems/battle/realm.js",
+      "note": "深境试炼状态读",
+      "srcLen": 769,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 16851,
+      "group": "battle",
+      "status": "implemented",
+      "path": "systems/battle/realm.js",
+      "note": "挑战深境试炼，写 guard/battle_times 并推 16852",
+      "srcLen": 846,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 16853,
+      "group": "battle",
+      "status": "implemented",
+      "path": "systems/battle/realm.js",
+      "note": "领取深境试炼层数奖励，写 r2e3ward",
+      "srcLen": 903,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 16854,
+      "group": "battle",
+      "status": "implemented",
+      "path": "systems/battle/realm.js",
+      "note": "刷新深境试炼快速通关英雄，写 refresh_times",
+      "srcLen": 771,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 16855,
+      "group": "battle",
+      "status": "implemented",
+      "path": "systems/battle/realm.js",
+      "note": "快速通关，写 times 并推进当前试炼 guard",
+      "srcLen": 849,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 23100,
+      "group": "battle",
+      "status": "implemented",
+      "path": "systems/battle/pass.js",
+      "note": "读共享 player.state.battlePass；23101 领奖由 economy 写入",
+      "srcLen": 74,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15900,
+      "group": "battle",
+      "status": "implemented",
+      "path": "systems/battle/stage.js",
+      "note": "征战关卡列表/星级/奖励状态读",
+      "srcLen": 911,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15901,
+      "group": "battle",
+      "status": "implemented",
+      "path": "systems/battle/stage.js",
+      "note": "开始征战关卡，写星级/章节进度并推 15902",
+      "srcLen": 1709,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15903,
+      "group": "battle",
+      "status": "implemented",
+      "path": "systems/battle/stage.js",
+      "note": "领取征战关卡章节星级奖励",
+      "srcLen": 647,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15904,
+      "group": "battle",
+      "status": "partial",
+      "path": "systems/battle/stage.js",
+      "note": "单机占位：通关阵容列表为空",
+      "srcLen": 224,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15905,
+      "group": "battle",
+      "status": "implemented",
+      "path": "systems/battle/stage.js",
+      "note": "领取每日星级奖励，写 d2a3ily_star",
+      "srcLen": 377,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 21600,
+      "group": "battle",
+      "status": "implemented",
+      "path": "systems/battle/arena.js",
+      "note": "竞技场列表/积分/对手读",
+      "srcLen": 1004,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 21601,
+      "group": "battle",
+      "status": "implemented",
+      "path": "systems/battle/arena.js",
+      "note": "竞技场挑战，写积分/名次/次数/战报并推 21602+21609",
+      "srcLen": 2725,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 21603,
+      "group": "battle",
+      "status": "implemented",
+      "path": "systems/battle/arena.js",
+      "note": "刷新竞技场对手，写 refreshCount/enemies",
+      "srcLen": 228,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 21606,
+      "group": "battle",
+      "status": "implemented",
+      "path": "systems/battle/arena.js",
+      "note": "竞技场战报读",
+      "srcLen": 279,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 21610,
+      "group": "battle",
+      "status": "implemented",
+      "path": "systems/battle/arena.js",
+      "note": "竞技场跳过战斗开关写",
+      "srcLen": 247,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 23660,
+      "group": "battle",
+      "status": "implemented",
+      "path": "systems/battle/boss.js",
+      "note": "Boss 状态/伤害奖励读",
+      "srcLen": 650,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 23661,
+      "group": "battle",
+      "status": "implemented",
+      "path": "systems/battle/boss.js",
+      "note": "挑战活动 Boss，写累计伤害/波次",
+      "srcLen": 905,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 23690,
+      "group": "battle",
+      "status": "partial",
+      "path": "systems/battle/boss.js",
+      "note": "Boss 自身伤害日志真实，任务列表本机为空",
+      "srcLen": 484,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 16900,
+      "group": "battle",
+      "status": "implemented",
+      "path": "systems/battle/expedition.js",
+      "note": "守卫战波次状态读",
+      "srcLen": 506,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 16902,
+      "group": "battle",
+      "status": "implemented",
+      "path": "systems/battle/expedition.js",
+      "note": "开始守卫战关卡，写 guard/wave/refreshBuff",
+      "srcLen": 525,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 16904,
+      "group": "battle",
+      "status": "implemented",
+      "path": "systems/battle/expedition.js",
+      "note": "选择守卫战 buff，写 selectBuff",
+      "srcLen": 749,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 16905,
+      "group": "battle",
+      "status": "implemented",
+      "path": "systems/battle/expedition.js",
+      "note": "挑战守卫战波次，写 guard/wave 并推 16903",
+      "srcLen": 905,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 16906,
+      "group": "battle",
+      "status": "implemented",
+      "path": "systems/battle/expedition.js",
+      "note": "刷新守卫战 buff，写 refreshBuff",
+      "srcLen": 660,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15300,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "读我的公会信息；无公会时返回默认空壳（g2u3ild_id=0/name=''）",
+      "srcLen": 1360,
+      "usesCtx": true,
+      "usesPlayerState": false
+    },
+    {
+      "id": 15301,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "公会成员列表；g2u3ild_id=0 表示查询自己的公会",
+      "srcLen": 623,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15302,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "按名称搜索公会",
+      "srcLen": 503,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15303,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "创建公会（写）；名称唯一，自动把创建者设为会长",
+      "srcLen": 1619,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15304,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "申请/加入公会（写）；join_type=0 直接加入(res=2)，其余进入审批(res=1)",
+      "srcLen": 1362,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15305,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "退出公会（写）；会长退出时移交给成员，最后一人则解散",
+      "srcLen": 2067,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15306,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "公会列表（读）",
+      "srcLen": 360,
+      "usesCtx": true,
+      "usesPlayerState": false
+    },
+    {
+      "id": 15307,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "任命公会职位（写）",
+      "srcLen": 886,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15308,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "踢出成员（写）",
+      "srcLen": 1067,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15310,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "修改公会公告板（写）",
+      "srcLen": 527,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15311,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "修改加入条件（写）",
+      "srcLen": 593,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15312,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "公会申请列表（读）",
+      "srcLen": 248,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15313,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "处理入会申请（写）；type=0 拒绝，其余同意",
+      "srcLen": 1738,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15317,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "公会改名（写，仅会长）",
+      "srcLen": 1006,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15318,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "修改公会公告/招募（写）",
+      "srcLen": 560,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15319,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "转让会长（写）",
+      "srcLen": 1086,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15321,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "读公会等级/经验",
+      "srcLen": 279,
+      "usesCtx": true,
+      "usesPlayerState": false
+    },
+    {
+      "id": 15323,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "修改公会旗帜（写）",
+      "srcLen": 562,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15324,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "读公会捐献信息/捐献榜；奖励物品列表暂为空",
+      "srcLen": 1331,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15325,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "公会捐献（写）：计数/日志/周贡献持久化；未扣道具/未发奖励",
+      "srcLen": 1160,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15335,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "公会邀请候选玩家分页（读）",
+      "srcLen": 1473,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15336,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "发送公会邀请（写）",
+      "srcLen": 1422,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15337,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "读我的公会邀请列表",
+      "srcLen": 1078,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15338,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "同意/拒绝公会邀请（写）；agree!=0 接受",
+      "srcLen": 1505,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15340,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "公会日志（读）",
+      "srcLen": 249,
+      "usesCtx": true,
+      "usesPlayerState": false
+    },
+    {
+      "id": 15341,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "按公会 id 精确查询（读）",
+      "srcLen": 330,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15342,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "公会过期/离开次数（本地无过期限制，返回 0）",
+      "srcLen": 187,
+      "usesCtx": true,
+      "usesPlayerState": false
+    },
+    {
+      "id": 15346,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "读公会成员数/上限",
+      "srcLen": 404,
+      "usesCtx": true,
+      "usesPlayerState": false
+    },
+    {
+      "id": 13000,
+      "group": "social",
+      "status": "partial",
+      "path": "systems/social/index.js",
+      "note": "公会周贡献/经验概览（读）；任务明细未接配置，占比为占位值",
+      "srcLen": 980,
+      "usesCtx": true,
+      "usesPlayerState": false
+    },
+    {
+      "id": 13001,
+      "group": "social",
+      "status": "partial",
+      "path": "systems/social/index.js",
+      "note": "按公会贡献计算的公会排名（读）；工资任务语义简化",
+      "srcLen": 864,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 13003,
+      "group": "social",
+      "status": "partial",
+      "path": "systems/social/index.js",
+      "note": "公会成员周贡献排行（读）；奖励类型/比例字段为占位",
+      "srcLen": 733,
+      "usesCtx": true,
+      "usesPlayerState": false
+    },
+    {
+      "id": 13004,
+      "group": "social",
+      "status": "partial",
+      "path": "systems/social/index.js",
+      "note": "记录工资领取（写）；未发奖励",
+      "srcLen": 879,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 13005,
+      "group": "social",
+      "status": "partial",
+      "path": "systems/social/index.js",
+      "note": "公会成员周贡献列表（读）；奖励比例字段为占位",
+      "srcLen": 701,
+      "usesCtx": true,
+      "usesPlayerState": false
+    },
+    {
+      "id": 13006,
+      "group": "social",
+      "status": "partial",
+      "path": "systems/social/index.js",
+      "note": "读公会建设值/等级；数值映射简化",
+      "srcLen": 362,
+      "usesCtx": true,
+      "usesPlayerState": false
+    },
+    {
+      "id": 15000,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "好友列表 + 今日赠送/收取计数（读）",
+      "srcLen": 533,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15002,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "申请添加好友（写）",
+      "srcLen": 314,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15003,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "批量申请好友（写）",
+      "srcLen": 878,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15005,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "好友申请列表（读）",
+      "srcLen": 475,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15006,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "同意/拒绝好友申请（写）；type=0 拒绝，其余同意",
+      "srcLen": 903,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15007,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "一键处理全部好友申请（写）；type=0 全部拒绝，其余全部同意",
+      "srcLen": 967,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15008,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "拉黑/删除好友（写）",
+      "srcLen": 871,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15009,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "批量删除好友（写）",
+      "srcLen": 940,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15010,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "移除黑名单（写）",
+      "srcLen": 350,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15011,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "按名称搜索玩家（读）；优先精确匹配，再包含匹配",
+      "srcLen": 875,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15012,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "推荐好友列表（读）；来源为本地角色索引",
+      "srcLen": 785,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15013,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "赠送好友活力（写）；对方状态里留下可领取记录",
+      "srcLen": 1501,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15014,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "领取好友赠送的活力（写）",
+      "srcLen": 1279,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 11601,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "发送聊天（写）；记录最近 600 条并回推 11606 给发送者（无跨会话实时广播）",
+      "srcLen": 1410,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 11602,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "聊天历史（读）；最近 80 条，私聊仅本人相关、公会频道仅本公会",
+      "srcLen": 1977,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 11650,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "聊天消息点赞/反馈（写）；点赞与反馈保存在本地",
+      "srcLen": 1261,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15611,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "玩家榜（读）；按本地真实角色等级/经验排序",
+      "srcLen": 761,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15650,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "公会战城市状态（读）；无城市配置时返回本地公会/玩家名次",
+      "srcLen": 838,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 15651,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "公会积分榜（读）；按公会建设值/等级/贡献排序",
+      "srcLen": 920,
+      "usesCtx": true,
+      "usesPlayerState": false
+    },
+    {
+      "id": 15676,
+      "group": "social",
+      "status": "implemented",
+      "path": "systems/social/index.js",
+      "note": "公会荣耀榜（读）；按本地真实公会建设数据排序",
+      "srcLen": 1289,
+      "usesCtx": true,
+      "usesPlayerState": false
+    },
+    {
+      "id": 18101,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/mj.js",
+      "note": "秘境活动状态；真实 state",
+      "srcLen": 1052,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 18102,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/mj.js",
+      "note": "秘境层详情；事件/体力/商店来自真实 state",
+      "srcLen": 1423,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 18104,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/mj.js",
+      "note": "进入秘境层，写 state",
+      "srcLen": 627,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 18105,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/mj.js",
+      "note": "秘境探索消费体力并推进事件",
+      "srcLen": 731,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 18106,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/mj.js",
+      "note": "个人秘境标记列表",
+      "srcLen": 185,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 18107,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/mj.js",
+      "note": "放置秘境事件标记",
+      "srcLen": 1003,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 18108,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/mj.js",
+      "note": "完成秘境事件并写进度/奖励",
+      "srcLen": 940,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 18110,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/mj.js",
+      "note": "开启宝箱；扣道具+加物品",
+      "srcLen": 1193,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 18111,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/mj.js",
+      "note": "个人秘境排行（本地单角色）",
+      "srcLen": 542,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 18113,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/mj.js",
+      "note": "攻击个人秘境标记",
+      "srcLen": 338,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 18114,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/mj.js",
+      "note": "公会秘境标记列表",
+      "srcLen": 323,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 18115,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/mj.js",
+      "note": "协助公会标记",
+      "srcLen": 371,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 18116,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/mj.js",
+      "note": "道具补充体力；扣道具+加体力",
+      "srcLen": 820,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 18117,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/mj.js",
+      "note": "秘境简短日志列表",
+      "srcLen": 355,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 18118,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/mj.js",
+      "note": "秘境完整日志列表",
+      "srcLen": 385,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 18119,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/mj.js",
+      "note": "攻击公会标记",
+      "srcLen": 385,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 18121,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/mj.js",
+      "note": "秘境任务列表；进度来自 state",
+      "srcLen": 198,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 18122,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/mj.js",
+      "note": "领取秘境任务奖励；写 state",
+      "srcLen": 900,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 18124,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/mj.js",
+      "note": "旅行商人购买；扣货币+加物品",
+      "srcLen": 766,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 18125,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/mj.js",
+      "note": "公会秘境排行（本地）",
+      "srcLen": 425,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 18126,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/mj.js",
+      "note": "公会成员列表（本地无公会成员数据）",
+      "srcLen": 174,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 18127,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/mj.js",
+      "note": "本地充值补充体力（无真实支付）",
+      "srcLen": 471,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 18128,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/mj.js",
+      "note": "秘境礼包商店列表",
+      "srcLen": 577,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 18129,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/mj.js",
+      "note": "购买秘境礼包；扣货币+加物品",
+      "srcLen": 744,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 18132,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/mj.js",
+      "note": "秘境地图成员（当前角色）",
+      "srcLen": 350,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 18134,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/mj.js",
+      "note": "秘境排行展示（当前角色真实数据）",
+      "srcLen": 600,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 11800,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/sign.js",
+      "note": "每日签到主信息（s4i5gn_cfg，state 持久化）",
+      "srcLen": 912,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 11801,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/sign.js",
+      "note": "每日签到领取；写 state+发奖",
+      "srcLen": 1121,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 11802,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/sign.js",
+      "note": "累计签到领取；写 state+发奖",
+      "srcLen": 771,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 11803,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/sign.js",
+      "note": "八日签到列表（state 记录领取）",
+      "srcLen": 1087,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 11804,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/sign.js",
+      "note": "八日签到领取；写 state+发奖",
+      "srcLen": 1059,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 23472,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/sign.js",
+      "note": "活动签到主信息（y4y5_national_single_cfg）",
+      "srcLen": 1168,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 23473,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/sign.js",
+      "note": "活动签到领取；写 state+发奖",
+      "srcLen": 1502,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 23454,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/wish.js",
+      "note": "许愿招募主信息；卡池/消耗/次数/礼包来自 state",
+      "srcLen": 1042,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 23455,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/wish.js",
+      "note": "许愿招募单抽/十连；扣道具或星钻、结果持久化",
+      "srcLen": 2593,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 23456,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/wish.js",
+      "note": "许愿招募自选英雄；写 state",
+      "srcLen": 732,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 23457,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/wish.js",
+      "note": "许愿招募礼包购买；扣货币+加物品",
+      "srcLen": 1517,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 12723,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/wish.js",
+      "note": "圣物礼包购买；扣货币+加物品",
+      "srcLen": 1182,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 23131,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/shops.js",
+      "note": "每日福利礼包列表（a4c5tivity_gift_cfg type=6）",
+      "srcLen": 923,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 23132,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/shops.js",
+      "note": "领取每日免费福利礼包；写 state+发奖",
+      "srcLen": 1135,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 11117,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/charge.js",
+      "note": "充值下单协议；本地禁用真实支付，避免等待支付回调",
+      "srcLen": 520,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 11122,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/charge.js",
+      "note": "渠道/代金券支付协议；本地禁用真实支付",
+      "srcLen": 557,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 21100,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/charge.js",
+      "note": "充值订单查询；本地返回成功",
+      "srcLen": 40,
+      "usesCtx": false,
+      "usesPlayerState": false
+    },
+    {
+      "id": 23101,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/battlepass.js",
+      "note": "战令/基金领奖；写入共享 player.state.battlePass",
+      "srcLen": 1413,
+      "usesCtx": true,
+      "usesPlayerState": true
+    },
+    {
+      "id": 23104,
+      "group": "economy",
+      "status": "implemented",
+      "path": "systems/economy/battlepass.js",
+      "note": "战令/基金列表；读取共享 player.state.battlePass",
+      "srcLen": 1184,
+      "usesCtx": true,
+      "usesPlayerState": true
+    }
+  ]
+}

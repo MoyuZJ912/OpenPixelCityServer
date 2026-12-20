@@ -1,0 +1,5 @@
+B2 consistency check: PASS
+matrix: <server-root>/integration/coverage-matrix/coverage-matrix.json
+rows=1502 c1tos2=1502 registrationMode=registerAll registeredHandlers=0 registeredInCs=0
+matrix implemented+partial=0 live implemented+partial=0
+PASS: 矩阵 implemented+partial 集合与实际注册表一致，逐 id 状态/handlerPath 一致

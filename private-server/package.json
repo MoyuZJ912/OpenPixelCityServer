@@ -1,0 +1,15 @@
+{
+  "name": "xkc-private-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "指尖像素城 local private server (HTTP + WebSocket + all 1502 C->S protocols)",
+  "scripts": {
+    "start": "node src/main.js",
+    "test": "node --test test/",
+    "coverage": "node src/tools/coverage-export.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

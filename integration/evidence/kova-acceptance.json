@@ -1,0 +1,170 @@
+{
+  "at": "2026-12-20T13:10:32.196Z",
+  "http": 18088,
+  "ws": 19001,
+  "pass": 27,
+  "fail": 0,
+  "results": [
+    {
+      "name": "A1 ver.json chkVer empty",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A1 server_root files=199",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A2 one-command server starts",
+      "ok": true,
+      "detail": "http=18088 ws=19001"
+    },
+    {
+      "name": "A2 /health",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A3 ver.json byte-identical",
+      "ok": true,
+      "detail": "42B"
+    },
+    {
+      "name": "A3 config bin served",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A3 remote config reachable",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A3 xkclubimg reachable",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A4 ip/addr shape",
+      "ok": true,
+      "detail": "{\"data\":{\"city_name\":\"Local\",\"region_name\":\"Local\",\"country_name\":\"CN\"}}"
+    },
+    {
+      "name": "A4 serversV15 structure",
+      "ok": true,
+      "detail": "{\"pf\":\"xkbeta\",\"sid\":1,\"sn\":\"本地服\",\"h\":\"127.0.0.1\",\"port\":19001,\"state\":0,\"isWss\":false,\"isOpen\":true,\"is_full\":false,\"new\":false,\"role\":[],\"roleLv\":0,\"ot\":0}"
+    },
+    {
+      "name": "A4 serversV15 local ws",
+      "ok": true,
+      "detail": "h=127.0.0.1 port=19001 wss=false wh=0"
+    },
+    {
+      "name": "A4 notices data[]",
+      "ok": true,
+      "detail": "{\"data\":[]}"
+    },
+    {
+      "name": "A4 bad sign rejected",
+      "ok": true,
+      "detail": "400"
+    },
+    {
+      "name": "A5 10006 s2e3q=39 k2e3y=22",
+      "ok": true,
+      "detail": "{\"s2e3q\":39,\"k2e3y\":22}"
+    },
+    {
+      "name": "A6 10002 heartbeat",
+      "ok": true,
+      "detail": "{\"t2i3me\":1797772227}"
+    },
+    {
+      "name": "A6 10000 login c2o3de=1 + ver=93",
+      "ok": true,
+      "detail": "{\"c2o3de\":1,\"m2s3g\":\"ok\",\"p2l3ayer_list\":[],\"c2l3ient_ver\":\"93\",\"a2c3count\":\"7772227338\",\"c2o3okie\":\"local-token-7772227338\",\"open_time\":1797772227}"
+    },
+    {
+      "name": "A6 10000 role list empty for new account",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A6 10004 create role c2o3de=1 + id",
+      "ok": true,
+      "detail": "{\"c2o3de\":1,\"m2s3g\":\"ok\",\"p2l3ayer_id\":\"0~100001\",\"n2a3me\":\"旅行者7338\",\"s2e3x\":1,\"l2e3vel\":1,\"r2e3g_time\":1797772227}"
+    },
+    {
+      "name": "A6 11716 create confirm",
+      "ok": true,
+      "detail": "{\"c2o3de\":1,\"m2s3g\":\"ok\",\"n2a3me\":\"KovaTest\",\"s2e3x\":1}"
+    },
+    {
+      "name": "A7 10005 enter c2o3de!=0",
+      "ok": true,
+      "detail": "{\"c2o3de\":1,\"m2s3g\":\"ok\"}"
+    },
+    {
+      "name": "A7 10003 server push t2i3me/o2p3en_time",
+      "ok": true,
+      "detail": "{\"t2i3me\":1797772227,\"o2p3en_time\":1797772227}"
+    },
+    {
+      "name": "C1 main-city first round all respond",
+      "ok": true,
+      "detail": "{\"16800\":\"ok\",\"16850\":\"ok\",\"18101\":\"ok\",\"18102\":\"ok\",\"18117\":\"ok\",\"18121\":\"ok\",\"18128\":\"ok\",\"18134\":\"ok\",\"23100\":\"ok\"}"
+    },
+    {
+      "name": "C2-C5 empty-arg protocol samples answered",
+      "ok": true,
+      "detail": "{\"core\":{\"ids\":60,\"sent\":25,\"got\":25,\"decodeErrors\":0},\"battle\":{\"ids\":60,\"sent\":25,\"got\":25,\"decodeErrors\":0},\"social\":{\"ids\":60,\"sent\":25,\"got\":25,\"decodeErrors\":0},\"economy\":{\"ids\":60,\"sent\":25,\"got\":25,\"decodeErrors\":0}}"
+    },
+    {
+      "name": "B5 unregistered id doesn't break session",
+      "ok": true,
+      "detail": "{\"t2i3me\":1797772227}"
+    },
+    {
+      "name": "B5 malformed frame tolerated",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "No SC decode errors during session",
+      "ok": true,
+      "detail": "0 "
+    },
+    {
+      "name": "A10 role persists after restart",
+      "ok": true,
+      "detail": "[{\"p2l3ayer_id\":\"0~100001\",\"n2a3me\":\"KovaTest\",\"s2e3x\":1,\"l2e3vel\":1,\"r2e3g_time\":1797772227}]"
+    }
+  ],
+  "sampleReport": {
+    "core": {
+      "ids": 60,
+      "sent": 25,
+      "got": 25,
+      "decodeErrors": 0
+    },
+    "battle": {
+      "ids": 60,
+      "sent": 25,
+      "got": 25,
+      "decodeErrors": 0
+    },
+    "social": {
+      "ids": 60,
+      "sent": 25,
+      "got": 25,
+      "decodeErrors": 0
+    },
+    "economy": {
+      "ids": 60,
+      "sent": 25,
+      "got": 25,
+      "decodeErrors": 0
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "xk-local-host",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "指尖像素城 local host: static server + browser bootstrap shell + shims",
+  "scripts": {
+    "start": "node server.js",
+    "spike": "node spike/browser-spike.mjs"
+  }
+}

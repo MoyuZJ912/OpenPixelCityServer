@@ -1,0 +1,24 @@
+<!doctype html><html><head><meta charset="utf-8"></head><body>
+<canvas id="GameCanvas"></canvas>
+<pre id="out">pending</pre>
+<script>
+window.__isWebviewMain = true;
+window.canvas = document.querySelector('canvas');
+window.devicePixelRatio = 1;
+requestAnimationFrame(() => {
+  try {
+    const c = window.canvas;
+    const opts = {alpha:false,antialias:false,depth:true,stencil:true,premultipliedAlpha:false,preserveDrawingBuffer:false,powerPreference:'default',failIfMajorPerformanceCaveat:false};
+    const gl = c.getContext('webgl', opts);
+    const out = { gl: !!gl };
+    if (gl) {
+      c.width = 720; c.height = 1280; gl.viewport(0,0,720,1280);
+      const vs = '\nattribute vec4 a_Position;\nattribute vec2 a_TexCoord;\nvarying vec2 v_TexCoord;\nvoid main() {\n    gl_Position = a_Position;  \n    v_TexCoord = a_TexCoord;\n}';
+      const s = gl.createShader(gl.VERTEX_SHADER); gl.shaderSource(s, vs); gl.compileShader(s);
+      out.ok = gl.getShaderParameter(s, gl.COMPILE_STATUS); out.log = gl.getShaderInfoLog(s); out.lost = gl.isContextLost();
+    }
+    document.getElementById('out').textContent = JSON.stringify(out);
+  } catch (e) { document.getElementById('out').textContent = 'ERR ' + e.stack; }
+});
+</script>
+</body></html>

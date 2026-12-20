@@ -1,0 +1,140 @@
+{
+  "note": "2026-12-20 临时端口 19001 实测；systems 组仍为占位(stub/unhandled)。frames 为随机 payload 帧数。",
+  "runs": [
+    {
+      "mode": "live",
+      "targetCounts": {
+        "unhandled": 7,
+        "unknown": 10,
+        "stubSample": 0,
+        "totalIds": 17,
+        "frames": 51
+      },
+      "live": {
+        "host": "127.0.0.1",
+        "port": 19001,
+        "targetCounts": {
+          "unhandled": 7,
+          "unknown": 10,
+          "stubSample": 0,
+          "totalIds": 17,
+          "frames": 51
+        },
+        "checks": [
+          {
+            "name": "WS 首包 10006 密钥参数",
+            "ok": true,
+            "detail": "{\"s2e3q\":39,\"k2e3y\":22}"
+          },
+          {
+            "name": "随机数据前 10002 心跳",
+            "ok": true,
+            "detail": "{\"t2i3me\":1797749911}"
+          },
+          {
+            "name": "10000 登录",
+            "ok": true,
+            "detail": "code=1"
+          },
+          {
+            "name": "11716 角色创建确认",
+            "ok": true,
+            "detail": "{\"c2o3de\":1,\"m2s3g\":\"ok\",\"n2a3me\":\"B5Test\",\"s2e3x\":1}"
+          },
+          {
+            "name": "拿到角色 id",
+            "ok": true,
+            "detail": "0~100001"
+          },
+          {
+            "name": "10005 进入角色",
+            "ok": true,
+            "detail": "{\"c2o3de\":1,\"m2s3g\":\"ok\"}"
+          },
+          {
+            "name": "随机帧全部发送且连接仍打开",
+            "ok": true,
+            "detail": "sent=51/51 readyState=1"
+          },
+          {
+            "name": "随机数据后 10002 心跳仍正常（B5 核心）",
+            "ok": true,
+            "detail": "{\"t2i3me\":1797749911}"
+          },
+          {
+            "name": "连续第二次 10002 心跳正常（会话未污染）",
+            "ok": true,
+            "detail": "{\"t2i3me\":1797749911}"
+          }
+        ],
+        "pass": true,
+        "failed": 0
+      }
+    },
+    {
+      "mode": "live",
+      "targetCounts": {
+        "unhandled": 7,
+        "unknown": 10,
+        "stubSample": 20,
+        "totalIds": 37,
+        "frames": 74
+      },
+      "live": {
+        "host": "127.0.0.1",
+        "port": 19001,
+        "targetCounts": {
+          "unhandled": 7,
+          "unknown": 10,
+          "stubSample": 20,
+          "totalIds": 37,
+          "frames": 74
+        },
+        "checks": [
+          {
+            "name": "WS 首包 10006 密钥参数",
+            "ok": true,
+            "detail": "{\"s2e3q\":39,\"k2e3y\":22}"
+          },
+          {
+            "name": "随机数据前 10002 心跳",
+            "ok": true,
+            "detail": "{\"t2i3me\":1797749915}"
+          },
+          {
+            "name": "10000 登录",
+            "ok": true,
+            "detail": "code=1"
+          },
+          {
+            "name": "拿到角色 id",
+            "ok": true,
+            "detail": "0~100001"
+          },
+          {
+            "name": "10005 进入角色",
+            "ok": true,
+            "detail": "{\"c2o3de\":1,\"m2s3g\":\"ok\"}"
+          },
+          {
+            "name": "随机帧全部发送且连接仍打开",
+            "ok": true,
+            "detail": "sent=74/74 readyState=1"
+          },
+          {
+            "name": "随机数据后 10002 心跳仍正常（B5 核心）",
+            "ok": true,
+            "detail": "{\"t2i3me\":1797749915}"
+          },
+          {
+            "name": "连续第二次 10002 心跳正常（会话未污染）",
+            "ok": true,
+            "detail": "{\"t2i3me\":1797749916}"
+          }
+        ],
+        "pass": true,
+        "failed": 0
+      }
+    }
+  ]
+}

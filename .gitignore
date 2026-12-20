@@ -1,0 +1,54 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Runtime server state & player saves (may contain local accounts/tokens)
+private-server/data/
+**/data/store.json
+**/data/server.json
+**/data/backup-*/
+**/tmp-data/
+**/tmp-data*/
+**/tmp-store/
+integration/.run/
+
+# Logs & browser diagnostics
+*.log
+*.out
+logs/
+**/logs/
+run-logs/
+**/run-logs/
+integration/verify-swarm/*/out/
+integration/verify-swarm/host/*probe*.json
+integration/verify-swarm/host/*-result.json
+integration/kova-verify/*.json
+integration/kova-verify/shots/
+integration/evidence/browser-probe-latest.json
+*.png
+*.jpg
+*.jpeg
+
+# Secrets, certificates, captures & local environment files
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.cer
+*.keystore
+*.mitm
+*.jsonl
+mitm/
+official-capture/
+client-patched/
+
+# OS / editor / tool caches
+.DS_Store
+Thumbs.db
+__pycache__/
+*.pyc
+.vscode/
+.idea/
+*.swp
+*.bak
