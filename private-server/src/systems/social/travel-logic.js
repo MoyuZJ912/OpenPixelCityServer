@@ -189,7 +189,7 @@ export function ensureTravelState(player, config, opts = {}) {
     f2l3ush_times: 0,
     i2s3_auto: 0,
     t2o3tal_times: 0,
-    o2v3rflow: 0,
+    o2v3erflow: 0,
   };
   for (const [key, fallback] of Object.entries(fields)) {
     const value = Math.max(0, toInt(tr[key], fallback));
@@ -371,7 +371,7 @@ export function travelView(ctx) {
       f2r3ee_times: 0,
       f2l3ush_times: 0,
       r2e3d_dot: 0,
-      o2v3rflow: 0,
+      o2v3erflow: 0,
       i2s3_auto: 0,
       t2o3tal_times: 0,
       m2a3x_num: 0,
@@ -387,7 +387,7 @@ export function travelView(ctx) {
     f2r3ee_times: toInt(tr.f2r3ee_times, 0),
     f2l3ush_times: toInt(tr.f2l3ush_times, 0),
     r2e3d_dot: redDot,
-    o2v3rflow: toInt(tr.o2v3rflow, 0),
+    o2v3erflow: toInt(tr.o2v3erflow ?? tr.o2v3rflow, 0),
     i2s3_auto: toInt(tr.i2s3_auto, 0),
     t2o3tal_times: toInt(tr.t2o3tal_times, 0),
     m2a3x_num: travelClueMax(ctx.config),

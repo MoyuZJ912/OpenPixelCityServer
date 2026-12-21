@@ -4,7 +4,7 @@
 //   返回真实我方队伍(p2o3s_list)与真实敌方预览(e2n3emy_hero_list / e2n3emy_fc / e2n3emy_name)。
 import { ensureCore, toInt, fromInt64, readConfig } from "../core/state.js";
 import { monsterFc, monsterRows } from "../core/monster.js";
-import { buildEnemyUnitsFromFc, normalizeMonsterBaseId } from "../battle/engine.js";
+import { buildEnemyUnitsFromFc, normalizeMonsterBaseId, getLineupSlots } from "../battle/engine.js";
 import { i64 } from "../battle/common.js";
 
 const PATH = "systems/social/index.js";
@@ -27,6 +27,9 @@ const SIGN_GUARD_JZ = 5;    // bc1eBzSign.Guard3J2z
 const BZ_REALM_TOWER_1 = 36; // bc1eBzTp.RealmTow3e2r1..2
 const BZ_REALM_TOWER_2 = 37;
 const SIGN_REALM_TOWER = 21; // bc1eBzSign.RealmTow3e2r
+const SIGN_HERO_BAG = 100;    // bc1eBzSign.HrB3a2g
+const SIGN_TAB_CHANGE = 101;  // bc1eBzSign.TabChan3g2e
+const SIGN_CONQ = 109;        // bc1eBzSign.conq（冒险界面初始化队伍 -> saveTeam -> initMap）
 
 function defaultFor(fields, overrides = {}) {
   const o = {};
@@ -45,17 +48,22 @@ function isAdmMons(value) {
   return n === ADM_MONS || n === ADM_MONS_TEST;
 }
 
+const EXTRA_ALLOWED_TYPES = new Set([
+  1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+  17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37,
+  38, 39, 43, 44, 45, 46, 47, 48, 49, 50, 52, 54, 55, 56, 80, 81, 83, 85, 86, 87,
+  91, 92, 93, 94, 95, 97, 98, 999,
+]);
+
+function isSupportedType(type) {
+  return EXTRA_ALLOWED_TYPES.has(Number(type));
+}
+
 function isSupportedLineup(type, sign) {
   if (sign === GAME_SHOW) return false;
   if (isAdmMons(type) || isAdmMons(sign)) return true;
-  if (type === BZ_MAIN && sign === BZ_MAIN) return true;
-  if (type === BZ_FRIEND_PK && sign === BZ_FRIEND_PK) return true;
-  if (type === BZ_ARENA && sign === SIGN_ARENA) return true;
-  if (type === BZ_TOWER && sign === SIGN_TOWER) return true;
-  if (type === BZ_GCLD && sign === SIGN_GCLD) return true;
-  if (type === BZ_GUARD && sign === SIGN_GUARD) return true;
-  if (type >= BZ_GUARD_JZ_MIN && type <= BZ_GUARD_JZ_MAX && sign === SIGN_GUARD_JZ) return true;
-  if ((type === BZ_REALM_TOWER_1 || type === BZ_REALM_TOWER_2) && sign === SIGN_REALM_TOWER) return true;
+  if (isSupportedType(type)) return true;
+  if (sign > 0 && EXTRA_ALLOWED_TYPES.has(sign)) return true;
   return false;
 }
 
@@ -215,10 +223,23 @@ function resolveEnemyPreview(ctx, type, sign, rawParam) {
   return null;
 }
 
-/** 战前布阵的初始我方队伍：用当前角色的英雄填充前 6 个位置。 */
-function playerTeam(ctx) {
-  const out = [];
-  if (!ctx || !ctx.player) return out;
+/** 战前布阵的我方队伍：优先读取 12015 保存的阵容，否则回落到角色前 6 名英雄。 */
+function playerTeam(ctx, lineupType) {
+  if (!ctx || !ctx.player) return [];
+  const owner = ctx.player && ctx.player.id !== undefined ? ctx.player.id : 0;
+  return getLineupSlots(ctx.player, ctx.config, lineupType).map((slot) => ({
+    p2o3s: slot.p2o3s,
+    i2d: slot.i2d,
+    p2l3ayer_id: owner,
+    h2n3_base_id: slot.h2n3_id || 0,
+  }));
+}
+
+/** 持久化 12015 提交的阵容（校验英雄归属、位置与去重；竞技场 3/4 镜像同步）。 */
+function saveLineup(ctx, type, posList) {
+  if (!ctx || !ctx.player || !Array.isArray(posList) || posList.length === 0) return false;
+  const t = toInt(type, 0);
+  if (t <= 0) return false;
   let core = null;
   try {
     const r = ensureCore(ctx.player, ctx.config);
@@ -226,20 +247,35 @@ function playerTeam(ctx) {
   } catch {
     core = null;
   }
-  const list = core && core.heroes && Array.isArray(core.heroes.list) ? core.heroes.list : [];
-  const owner = ctx.player && ctx.player.id !== undefined ? ctx.player.id : 0;
-  for (let i = 0; i < list.length && i < 6; i++) {
-    const hero = list[i];
-    const heroId = Number(hero && hero.i2d);
-    if (!Number.isFinite(heroId) || heroId <= 0) continue;
-    out.push({
-      p2o3s: i + 1,
-      i2d: Math.trunc(heroId),
-      p2l3ayer_id: owner,
-      h2n3_base_id: 0,
-    });
+  const owned = new Set(
+    (Array.isArray(core?.heroes?.list) ? core.heroes.list : [])
+      .map((h) => toInt(h && h.i2d, 0))
+      .filter((id) => id > 0),
+  );
+  const cleaned = [];
+  const seenHero = new Set();
+  const seenPos = new Set();
+  for (const row of posList) {
+    const heroId = toInt(row && row.i2d, 0);
+    const pos = Math.max(1, Math.min(6, toInt(row && row.p2o3s, 0) || (cleaned.length + 1)));
+    if (heroId <= 0 || !owned.has(heroId) || seenHero.has(heroId) || seenPos.has(pos)) continue;
+    seenHero.add(heroId);
+    seenPos.add(pos);
+    cleaned.push({ p2o3s: pos, i2d: heroId, h2n3_id: toInt(row && row.h2n3_id, 0) });
+    if (cleaned.length >= 6) break;
   }
-  return out;
+  if (!cleaned.length) return false;
+  cleaned.sort((a, b) => a.p2o3s - b.p2o3s);
+  if (!ctx.player.state || typeof ctx.player.state !== "object") ctx.player.state = {};
+  if (!ctx.player.state.battle || typeof ctx.player.state.battle !== "object") ctx.player.state.battle = {};
+  if (!ctx.player.state.battle.lineups || typeof ctx.player.state.battle.lineups !== "object") {
+    ctx.player.state.battle.lineups = {};
+  }
+  ctx.player.state.battle.lineups[String(t)] = cleaned;
+  // 客户端 bc1p12015r 镜像同步竞技场进攻/防守队伍（3 <-> 4）
+  if (t === 3) ctx.player.state.battle.lineups["4"] = cleaned.map((x) => ({ ...x }));
+  else if (t === 4) ctx.player.state.battle.lineups["3"] = cleaned.map((x) => ({ ...x }));
+  return true;
 }
 
 export function registerDmbl(dispatch, deps) {
@@ -255,7 +291,7 @@ export function registerDmbl(dispatch, deps) {
       const type = Number(t.t2y3pe) || 0;
       const sign = Number(t.s2i3gn) || 0;
       if (isSupportedLineup(type, sign)) {
-        const team = playerTeam(ctx);
+        const team = playerTeam(ctx, type || sign);
         const enemy = resolveEnemyPreview(ctx, type, sign, t.p2a3ram);
         return defaultFor(itemFields, {
           t2y3pe: type || sign,
@@ -272,11 +308,13 @@ export function registerDmbl(dispatch, deps) {
           empty: 0,
         });
       }
+      // gameShow(99) 保持 s2i3gn=99 不弹布阵框，但仍回填已保存阵容，防止登录清空防守阵缓存
+      const savedTeam = type > 0 ? playerTeam(ctx, type) : [];
       return defaultFor(itemFields, {
         t2y3pe: type,
         s2i3gn: GAME_SHOW,
         s2c3ene_id: 0,
-        p2o3s_list: [],
+        p2o3s_list: savedTeam,
         e2n3emy_hero_list: [],
         r2e3nt_list: [],
         h2p3_list: [],
@@ -299,6 +337,17 @@ export function registerDmbl(dispatch, deps) {
     const itemFields = (listField && listField.fields) || [];
     const req = Array.isArray(ctx.data.l2i3st) ? ctx.data.l2i3st : [];
     const ok = req.some((t) => isSupportedLineup(Number(t.t2y3pe) || 0, Number(t.s2i3gn) || 0));
+    let saved = false;
+    for (const t of req) {
+      const type = Number(t.t2y3pe) || 0;
+      const sign = Number(t.s2i3gn) || 0;
+      if (isSupportedLineup(type, sign) && saveLineup(ctx, type || sign, t.p2o3s_list)) {
+        saved = true;
+      }
+    }
+    if (saved && ctx?.store?.savePlayer && ctx?.player) {
+      try { ctx.store.savePlayer(ctx.player); } catch { /* ignore */ }
+    }
     const list = req.map((t) => defaultFor(itemFields, {
       t2y3pe: Number(t.t2y3pe) || 0,
       s2i3gn: Number(t.s2i3gn) || 0,

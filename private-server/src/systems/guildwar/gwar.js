@@ -1341,6 +1341,13 @@ export async function register(dispatch, deps = {}) {
         const { acc, db } = loadGwDb(ctx.store);
         ensureArenaWeek(ctx, db);
         const resolved = resolvePlayerGuild(ctx);
+        if (resolved.guild.id > 0) {
+          const meId = safePlayerBrief(ctx.player).id;
+          const meMem = (resolved.guild.members || []).find((m) => toNum(m.playerId, 0) === meId);
+          if (!meMem || toNum(meMem.post, 0) < 80) {
+            return fillReply(protocol, 15633, { r2e3s: 0, m2s3g: "权限不足" });
+          }
+        }
         const currentList = getMemberArenaList(ctx, db, resolved);
         const target = currentList.find((m) => toNum(m.p2l3ayer_id, 0) === targetId);
         if (!target) {
@@ -1776,9 +1783,12 @@ export function runGwarWeeklySettlement(tickCtx = {}) {
     if (!pid) continue;
     const p = store.getPlayer?.(pid);
     if (!p) continue;
+    const rawBets = p?.state?.guildwar?.gwar?.arena?.bets && typeof p.state.guildwar.gwar.arena.bets === "object"
+      ? { ...p.state.guildwar.gwar.arena.bets }
+      : {};
     const st = getPlayerGwState({ player: p, store, config, now: ms, serverNow: sec }, db);
     let payout = 0;
-    for (const [k, bet] of Object.entries(st.arena.bets || {})) {
+    for (const [k, bet] of Object.entries(rawBets)) {
       if (bet && toNum(bet.guildId, 0) > 0 && winMap.get(k) === toNum(bet.guildId, 0)) {
         payout += Math.max(0, Math.round((toNum(bet.num, 0) * toNum(bet.rate, 180)) / 100));
       }

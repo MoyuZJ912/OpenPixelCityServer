@@ -786,6 +786,10 @@ export function buildArmyMissingHandlers(protocol) {
         const bossRow = bossCfg(ctx.config)?.[8]?.[String(bossId)] || null;
         if (!bossRow) return fillReply(protocol, 15383, { r2e3s: 0, m2s3g: "Boss不存在" });
         const pa = ensurePlayerArmy(ctx.player, ctx);
+        const maxDaily = Math.max(1, asInt(bossConst(ctx.config, "boss_free_times", 3), 3));
+        if (asInt(pa.bossSeason.dailyChallenge, 0) >= maxDaily) {
+          return fillReply(protocol, 15383, { r2e3s: 0, m2s3g: "今日挑战次数已用完" });
+        }
         const { acc, db } = loadArmyDb(ctx.store);
         const bs = ensureBossSeason(db, ctx);
         const brief = safePlayerBrief(ctx.player);

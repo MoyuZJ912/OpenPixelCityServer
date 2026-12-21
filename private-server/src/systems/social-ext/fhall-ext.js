@@ -16,7 +16,9 @@ import {
   readConfig,
   registerHandlers,
 } from "../ext-helpers.js";
-import { ensureCore, currencyName, getCurrency, bagCount } from "../core/state.js";
+import { ensureCore, currencyName, getCurrency, bagCount, toInt, applyPlayerLevelUp, pushPlayerLevelUp } from "../core/state.js";
+import { playerInfo } from "../core/player.js";
+import { recordProgressionEvent } from "../progression.js";
 import {
   ARCH_STATE,
   effectiveState,
@@ -27,8 +29,9 @@ import {
   ensureCityState,
   stationedMap,
   warehouseLimitMap,
+  pushCityUpdate,
 } from "../core/city-logic.js";
-import { productionSnapshot, accumulatedProduction, heroLifeSkillInfo } from "../core/city-prod.js";
+import { productionSnapshot, accumulatedProduction, heroLifeSkillInfo, capByWarehouse, slotAllowed } from "../core/city-prod.js";
 import { pushIfSchema } from "./shared.js";
 
 const PATH = "systems/social-ext/fhall-ext.js";
@@ -90,9 +93,10 @@ function buildHallOverview(ctx) {
         item_id: e.id,
         output: Math.round(e.num * snap.factor * 1000),
       }));
+      const acc = accumulatedProduction(t, city, b, sec);
       const curAmount = snap.entries.map((e) => ({
         item_id: e.id,
-        cur_amount: Math.max(0, currentItemAmount(core, e.id)),
+        cur_amount: Math.max(0, toNum(acc.items.find((x) => x.id === e.id)?.count, 0)),
       }));
       const maxStore = snap.entries.map((e) => ({
         item_id: e.id,
@@ -164,6 +168,37 @@ function buildOverflowList(ctx) {
   return data;
 }
 
+function settleHallRewards(ctx, protocol, goods, eventType) {
+  const coreR = ensureCore(ctx.player, ctx.config);
+  const core = coreR.core;
+  const oldLevel = Math.max(1, toInt(ctx.player.level, 1));
+  const oldExp = Math.max(0, toInt(core.currency && core.currency.e2x3p, 0));
+  let lvResult = null;
+  if (goods.length > 0) {
+    grantItems(ctx, goods);
+    if (goods.some((g) => toInt(g && g.id, 0) === 4)) {
+      lvResult = applyPlayerLevelUp(ctx.player, core, ctx.config);
+    }
+  }
+  savePlayer(ctx);
+  if (typeof ctx.send === "function") {
+    try {
+      const info = playerInfo(ctx);
+      if (info) ctx.send(11101, info);
+    } catch { /* ignore */ }
+  }
+  if (lvResult) pushPlayerLevelUp(ctx, lvResult);
+  const overflow = buildOverflowList(ctx);
+  if (overflow.length > 0) pushIfSchema(ctx, protocol, 13423, fillReply(protocol, 13423, { data: overflow }));
+  try {
+    if (eventType) recordProgressionEvent(ctx, eventType, 1);
+    if (lvResult && lvResult.leveledUp) {
+      recordProgressionEvent(ctx, 86, toInt(ctx.player.level, 1), { mode: "max" });
+    }
+  } catch { /* ignore */ }
+  return { oldLevel, oldExp, lvResult };
+}
+
 export function registerFhallExt(dispatch, deps) {
   const { protocol } = deps;
   const defs = [
@@ -207,10 +242,7 @@ export function registerFhallExt(dispatch, deps) {
           });
         }
         const goods = fastProduceGoods(ctx, cfg.fastDurationHours);
-        if (goods.length > 0) grantItems(ctx, goods);
-        savePlayer(ctx);
-        const overflow = buildOverflowList(ctx);
-        if (overflow.length > 0) pushIfSchema(ctx, protocol, 13423, fillReply(protocol, 13423, { data: overflow }));
+        const { oldLevel, oldExp } = settleHallRewards(ctx, protocol, goods, 78);
         return fillReply(protocol, 13420, {
           c2o3de: 1,
           m2s3g: "ok",
@@ -218,8 +250,10 @@ export function registerFhallExt(dispatch, deps) {
           pay_count: Math.max(0, cfg.payFastCount - hb.usedPay),
           use_pay_count: hb.usedPay,
           goods: goods.map((g) => ({ item_id: g.id, num: g.num })),
-          level: clampInt(ctx.player.level, 1, 32767),
-          exp: toNum(ctx.player.exp, 0),
+          // 与 16401/16402 及客户端 xkf13420b 一致：回传加经验前的 level/exp，
+          // 由客户端叠加 goods 中的经验展示升级动画，真实新等级已通过 11101/11112 同步。
+          level: clampInt(oldLevel, 1, 32767),
+          exp: oldExp,
         });
       },
     },
@@ -240,20 +274,22 @@ export function registerFhallExt(dispatch, deps) {
         for (const b of city.buildings) {
           if (effectiveState(b, sec) !== ARCH_STATE.USE) continue;
           const acc = accumulatedProduction(t, city, b, sec);
-          for (const it of acc.items) raw.push({ id: it.id, num: it.count });
-          if (acc.snap.produceSec > 0) b.output_tick = sec;
+          const capped = capByWarehouse(ctx, t, city, acc.items);
+          for (const it of capped) raw.push({ id: it.id, num: it.count });
+          if (acc.snap.produceSec > 0) {
+            b.output_tick = sec;
+            b.output_stop_tick = 0;
+          }
         }
         const goods = mergeItemTotals(raw);
-        if (goods.length > 0) grantItems(ctx, goods);
-        savePlayer(ctx);
-        const overflow = buildOverflowList(ctx);
-        if (overflow.length > 0) pushIfSchema(ctx, protocol, 13423, fillReply(protocol, 13423, { data: overflow }));
+        const { oldLevel, oldExp } = settleHallRewards(ctx, protocol, goods, goods.length > 0 ? 77 : 0);
+        pushCityUpdate(ctx, city, sec);
         return fillReply(protocol, 13421, {
           c2o3de: 1,
           m2s3g: "ok",
           goods: goods.map((g) => ({ item_id: g.id, num: g.num })),
-          level: clampInt(ctx.player.level, 1, 32767),
-          exp: toNum(ctx.player.exp, 0),
+          level: clampInt(oldLevel, 1, 32767),
+          exp: oldExp,
         });
       },
     },
@@ -406,6 +442,7 @@ export function registerFhallExt(dispatch, deps) {
           const next = [...cur];
           for (let pos = 1; pos <= maxSt && pool.length > 0; pos++) {
             if (occupiedPos.has(pos)) continue;
+            if (!slotAllowed(t, b.id, pos, b, ctx.player)) continue;
             const h = pool.shift();
             const hid = toNum(h.b2a3se_id, 0);
             used.add(hid);

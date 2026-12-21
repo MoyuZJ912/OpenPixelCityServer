@@ -804,7 +804,7 @@ export function registerMissing(dispatch, deps) {
       note: "迷宫事件确认/跳过兼容处理（当前客户端包未直调 20207）",
       fn: (ctx) => {
         const idx = toNum(ctx.data?.i2n3dex, 0);
-        const maze = ctx.player?.state?.slgWarB?.maze;
+        const maze = ctx.player?.state?.slg?.warB?.maze || ctx.player?.state?.slgWarB?.maze;
         if (maze && Array.isArray(maze.events)) {
           const ev = maze.events.find((e) => e && toNum(e.index, -1) === idx);
           if (ev) {

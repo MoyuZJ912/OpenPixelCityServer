@@ -532,7 +532,6 @@ export function buildMazeHandlers({ protocol }) {
           return fillReply(protocol, 20203, { c2o3de: 0, m2s3g: "event vanished", i2n3dex: idx });
         }
         if (idx > maze.index) maze.index = idx;
-        if (ev.status < ST_DONE) ev.status = ST_DONE;
         savePlayer(ctx);
         return fillReply(protocol, 20203, { c2o3de: 1, m2s3g: "ok", i2n3dex: idx });
       },
@@ -558,6 +557,9 @@ export function buildMazeHandlers({ protocol }) {
             return fillReply(protocol, 20204, { c2o3de: 0, m2s3g: "difficulty locked" });
           }
         }
+        if (maze.layer > 1 || maze.status === 1 || maze.sweptToday || maze.events.some((e) => e.status >= ST_SELECTED)) {
+          return fillReply(protocol, 20204, { c2o3de: 0, m2s3g: "layer already started" });
+        }
         maze.isDiff = wantDiff;
         const { events, bossReward } = generateLayerEvents(
           ctx.config,
@@ -571,6 +573,7 @@ export function buildMazeHandlers({ protocol }) {
         maze.index = 0;
         maze.status = 0;
         savePlayer(ctx);
+        pushIfExists(ctx, protocol, 20201, buildMazeInfoPayload(maze));
         return fillReply(protocol, 20204, { c2o3de: 1, m2s3g: "ok" });
       },
     },
@@ -586,6 +589,7 @@ export function buildMazeHandlers({ protocol }) {
         const ev = maze.events.find((e) => e.index === idx);
         if (!ev) return fillReply(protocol, 20205, { c2o3de: 0, m2s3g: "event not found" });
         if (ev.status === ST_VANISHED) return fillReply(protocol, 20205, { c2o3de: 0, m2s3g: "event vanished" });
+        if (ev.status !== ST_SELECTED) return fillReply(protocol, 20205, { c2o3de: 0, m2s3g: "event not selected" });
 
         if (BATTLE_TYPES.has(ev.type)) {
           const brief = safePlayerBrief(ctx.player);
@@ -804,6 +808,9 @@ export function buildMazeHandlers({ protocol }) {
         const cfg = getMazeCfg(ctx.config);
         const def = cfg.shops[String(id)];
         if (!def) return fillReply(protocol, 20214, { c2o3de: 0, m2s3g: "shop item not found", i2d: id, n2u3m: 0 });
+        if (!maze.encounteredShopIds.includes(id)) {
+          return fillReply(protocol, 20214, { c2o3de: 0, m2s3g: "shop item locked", i2d: id, n2u3m: 0 });
+        }
 
         const bought = toNum(maze.shopBuyMap[String(id)], 0);
         const limit = toNum(def.l2i3mit, 0);
@@ -910,6 +917,7 @@ export function buildMazeHandlers({ protocol }) {
           maze.status = 0;
           savePlayer(ctx);
         }
+        pushIfExists(ctx, protocol, 20201, buildMazeInfoPayload(maze));
         return fillReply(protocol, 20219, {
           c2o3de: 1,
           m2s3g: "ok",
@@ -1043,6 +1051,7 @@ export function buildMazeHandlers({ protocol }) {
         maze.passTimes = toNum(maze.passTimes, 0) + 1;
         savePlayer(ctx);
         pushIfExists(ctx, protocol, 20225, { p2a3ss_times: maze.passTimes });
+        pushIfExists(ctx, protocol, 20201, buildMazeInfoPayload(maze));
         return fillReply(protocol, 20228, { c2o3de: 1, m2s3g: "ok" });
       },
     },

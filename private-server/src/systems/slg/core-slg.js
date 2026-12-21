@@ -674,6 +674,9 @@ export function buildSlgHandlers(protocol) {
         if (team.massStatus !== 0) {
           return fillReply(protocol, 18312, { code: 0, msg: "队伍正在集结中" });
         }
+        if (team.status !== 0) {
+          return fillReply(protocol, 18312, { code: 0, msg: "队伍正在行动中" });
+        }
 
         const dst = pointPos(ctx.config, pointId);
         const now = nowSec(ctx);
@@ -1058,7 +1061,8 @@ export function buildSlgHandlers(protocol) {
         const brief = safePlayerBrief(ctx.player);
         state.inScene = false;
         for (let c = 1; c <= 3; c++) {
-          if (state.teams[c]?.unlock) recordRemovedTroop(db, brief.id, c, now);
+          const t = state.teams[c];
+          if (t?.unlock && t.status === 0 && t.massStatus === 0) recordRemovedTroop(db, brief.id, c, now);
         }
         savePlayer(ctx);
         saveWorldDb(ctx, acc);
@@ -1525,6 +1529,7 @@ export function runSlgCoreDayTick(tickCtx) {
       if (xkhj && xkhj.dayKey !== db.season.dayKey) {
         xkhj.dayKey = db.season.dayKey;
         xkhj.dailyAidBuyCount = 0;
+        xkhj.leftAidCount = 5;
         for (const t of Object.values(xkhj.tasks || {})) {
           if (t && t.reset === 1) {
             t.value = 0;

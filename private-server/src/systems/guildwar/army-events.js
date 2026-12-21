@@ -687,6 +687,11 @@ export function buildArmyEventHandlers(protocol) {
         const e = ensureEscortState(db, ctx);
         const eg = ensureEscortGuild(e, guild, ctx);
         const brief = safePlayerBrief(ctx.player);
+        const now = nowSec(ctx);
+        if (now - asInt(pa.escort.lastAtkSec, 0) < 3) {
+          return fillReply(protocol, 15428, { c2o3de: 0, m2s3g: "操作过快", d2m3g: 0, d2m3g_all: eg.robberDmg });
+        }
+        pa.escort.lastAtkSec = now;
         const dmg = Math.max(1000, Math.floor(brief.fc * 1.5));
         pa.escort.dmg = toNum(pa.escort.dmg) + dmg;
         eg.robberDmg = toNum(eg.robberDmg) + dmg;
@@ -871,7 +876,8 @@ export function buildArmyEventHandlers(protocol) {
             return fillReply(protocol, 15437, { c2o3de: 0, m2s3g: `英雄${heroId}不存在` });
           }
           seenPos.add(pos);
-          nextSlots.push({ hero_id: heroId, pos, times: 0, sec: now });
+          const prev = (pa.aid.slots || []).find((s) => asInt(s.hero_id, 0) === heroId);
+          nextSlots.push({ hero_id: heroId, pos, times: asInt(prev?.times, 0), sec: now });
         }
         pa.aid.slots = nextSlots;
         savePlayer(ctx);
@@ -991,6 +997,8 @@ export function buildArmyEventHandlers(protocol) {
           sec: nowSec(ctx),
         };
         ga.aid.requests.push(req);
+        slot.times = asInt(slot.times, 0) + 1;
+        if (ctx.store && typeof ctx.store.savePlayer === "function") ctx.store.savePlayer(owner);
         persistBoth(ctx, acc);
         notifyPlayer(ctx, ownerId, 15435, buildAidPanelPayload(owner, ga));
         return fillReply(protocol, 15439, { p_type: pType, p_id: ownerId, pos, times: req.times, status: req.status, c2o3de: 1, m2s3g: "ok" });
@@ -1347,7 +1355,7 @@ export function buildArmyEventHandlers(protocol) {
           gp.reviveUntil = 0;
         }
         persistBoth(ctx, acc);
-        notifyAll(ctx, 15654, buildBattlefieldPlayersPayload(gc, ctx.config, nowSec(ctx)), { excludePlayerId: safePlayerBrief(ctx.player).id });
+        notifyAll(ctx, 15654, buildBattlefieldPlayersPayload(gc, ctx.config, nowSec(ctx)));
         return fillReply(protocol, 15659, { r2e3s: 1, m2s3g: "ok" });
       },
     },
@@ -1370,6 +1378,18 @@ export function buildArmyEventHandlers(protocol) {
           return fillReply(protocol, 15660, { r2e3s: 0, m2s3g: "目标不可攻击" });
         }
         const now = nowSec(ctx);
+        if (asInt(me.hp, 0) <= 0 || asInt(me.reviveUntil, 0) > now) {
+          return fillReply(protocol, 15660, { r2e3s: 0, m2s3g: "复活冷却中" });
+        }
+        if (asInt(me.cdUntil, 0) > now) {
+          return fillReply(protocol, 15660, { r2e3s: 0, m2s3g: "战斗冷却中" });
+        }
+        if (asInt(target.hp, 0) <= 0 || asInt(target.reviveUntil, 0) > now) {
+          return fillReply(protocol, 15660, { r2e3s: 0, m2s3g: "目标正在复活中" });
+        }
+        if (me.guildId && target.guildId && asInt(me.guildId, 0) === asInt(target.guildId, 0)) {
+          return fillReply(protocol, 15660, { r2e3s: 0, m2s3g: "不可攻击同军团成员" });
+        }
         const recordId = gc.nextRecordId++;
         const defPlayer = ctx.store?.getPlayer?.(target.id) || { id: target.id, name: target.name, level: target.level, sex: 1 };
         const sim = simulateBattle({
@@ -1433,7 +1453,7 @@ export function buildArmyEventHandlers(protocol) {
           a2k3t_list: gc.atkLogs.filter((l) => toNum(l.a2k3t_id) === toNum(target.id)).slice(0, 30),
           d2e3f_list: gc.defLogs.filter((l) => toNum(l.d2e3f_id) === toNum(target.id)).slice(0, 30),
         });
-        notifyAll(ctx, 15654, buildBattlefieldPlayersPayload(gc, ctx.config, now), { excludePlayerId: me.id });
+        notifyAll(ctx, 15654, buildBattlefieldPlayersPayload(gc, ctx.config, now));
         return fillReply(protocol, 15660, { r2e3s: 1, m2s3g: "ok" });
       },
     },
@@ -1454,6 +1474,12 @@ export function buildArmyEventHandlers(protocol) {
         const pt = gc.points[String(pos)];
         if (!pt) return fillReply(protocol, 15662, { r2e3s: 0, m2s3g: "据点不存在", p2o3s: pos });
         const now = nowSec(ctx);
+        if (asInt(pt.guildId, 0) === toNum(guild.id)) {
+          return fillReply(protocol, 15662, { r2e3s: 0, m2s3g: "已由本军团占领", p2o3s: pos });
+        }
+        if (asInt(pt.protectSec, 0) > now) {
+          return fillReply(protocol, 15662, { r2e3s: 0, m2s3g: "据点保护中", p2o3s: pos });
+        }
         const gp = ensureGwarPlayer(gc, ctx.player, guild, ctx);
         gp.pos = pos;
         const ptCfg = gwarCfg(ctx.config)?.[3]?.[String(pos)] || null;
@@ -1482,7 +1508,7 @@ export function buildArmyEventHandlers(protocol) {
           p2r3otect_sec: Math.max(0, asInt(pt.protectSec, 0)),
           s2p3ecial: clampInt(pt.special, 0, 127),
           s2p3ecial_sec: Math.max(0, asInt(pt.specialSec, 0)),
-        }, { excludePlayerId: brief.id });
+        });
         const socialDb = readSocialDb(ctx.store);
         const cityList = Object.values(gc.cities).map((c) => ({
           c2i3ty_id: clampInt(c.cityId, 1, 127),

@@ -1,4 +1,5 @@
 import { registerDmbl } from "./dmbl.js";
+import { grantItems } from "../ext-helpers.js";
 import { registerMainline } from "./mainline.js";
 import { registerCity } from "./city.js";
 import { registerTravel } from "./travel.js";
@@ -133,7 +134,7 @@ function gmBotPlayerInfo(nowSec, config) {
     s2h3ow: show,
     o2f3ficer: Math.max(1, clampInt(raw.o2f3ficer, 1, 127)),
     l2o3gout_time: sec,
-    v2i3gour_give_status: 0,
+    v2i3gour_give_status: 1,
     v2i3gour_gain_status: 0,
   };
 }
@@ -549,13 +550,18 @@ function memberOf(guild, playerId) {
   return guild.members.find((m) => m.playerId === id) || null;
 }
 
-function setGuildId(player, guildId) {
+function setGuildId(player, guildId, guildName, guildPost) {
   const ps = ensureSocialState(player);
   const gid = Math.max(0, asInt(guildId, 0));
   ps.guildId = gid;
   if (gid) {
+    if (typeof guildName === "string") ps.guildName = guildName;
+    if (guildPost !== undefined) ps.guildPost = Math.max(0, asInt(guildPost, 0));
     ps.guildApplied = ps.guildApplied.filter((x) => x !== gid);
     ps.guildInvites = ps.guildInvites.filter((inv) => inv.guildId !== gid);
+  } else {
+    ps.guildName = "";
+    ps.guildPost = 0;
   }
 }
 
@@ -602,7 +608,7 @@ function playerInfo(db, player, hub) {
     s2h3ow: [],
     o2f3ficer: 1,
     l2o3gout_time: Math.max(0, Math.floor(lastLogin / 1000)),
-    v2i3gour_give_status: 0,
+    v2i3gour_give_status: 1,
     v2i3gour_gain_status: 0,
   };
 }
@@ -1138,8 +1144,8 @@ export function createSocialHandlers(protocol) {
         return { i2d: gid, r2e3s: 0, m2s3g: "等级不符" };
       }
       if (guild.joinType === 0) {
-        ensureGuildMembership(guild, env.player, 20, env.nowSec);
-        setGuildId(env.player, gid);
+        ensureGuildMembership(guild, env.player, 10, env.nowSec);
+        setGuildId(env.player, gid, guild.name, 10);
         touchIndex(env.db, env.player);
         addGuildLog(guild, 2, env.player.name || `玩家${env.player.id}`, "", env.nowSec);
         persist(ctx, env);
@@ -1255,7 +1261,7 @@ export function createSocialHandlers(protocol) {
       const target = memberOf(guild, targetId);
       if (!target) return { r2e3s: 0, m2s3g: "成员不存在" };
       if (post === 100 || targetId === env.player.id) return { r2e3s: 0, m2s3g: "请使用转让会长" };
-      if (![20, 60, 80].includes(post)) return { r2e3s: 0, m2s3g: "职位不合法" };
+      if (![10, 20, 60, 80].includes(post)) return { r2e3s: 0, m2s3g: "职位不合法" };
       target.post = post;
       addGuildLog(guild, 5, env.player.name || "", `玩家${targetId}`, env.nowSec);
       persist(ctx, env);
@@ -1280,7 +1286,7 @@ export function createSocialHandlers(protocol) {
       if (!targetId || targetId === env.player.id) return { r2e3s: 0, m2s3g: "目标不合法" };
       const target = memberOf(guild, targetId);
       if (!target) return { r2e3s: 0, m2s3g: "成员不存在" };
-      if (target.post >= 100) return { r2e3s: 0, m2s3g: "不能踢出会长" };
+      if (target.post >= me.post) return { r2e3s: 0, m2s3g: "不能踢出同级或上级成员" };
       guild.members = guild.members.filter((m) => m.playerId !== targetId);
       const tp = ctx.store.getPlayer(targetId);
       const extras = [];
@@ -1372,8 +1378,8 @@ export function createSocialHandlers(protocol) {
         if (guild.members.length >= guild.maxMembers) {
           return { r2e3s: 0, m2s3g: "公会成员已满", p2l3ayer_id: targetId, t2y3pe: type };
         }
-        ensureGuildMembership(guild, target, 20, env.nowSec);
-        setGuildId(target, guild.id);
+        ensureGuildMembership(guild, target, 10, env.nowSec);
+        setGuildId(target, guild.id, guild.name, 10);
         touchIndex(env.db, target);
         extras.push(target);
         addGuildLog(guild, 7, env.player.name || "", target.name || `玩家${targetId}`, env.nowSec);
@@ -1384,6 +1390,7 @@ export function createSocialHandlers(protocol) {
       const tp = target || ctx.store.getPlayer(targetId);
       if (tp) {
         ensureSocialState(tp).guildApplied = ensureSocialState(tp).guildApplied.filter((x) => x !== guild.id);
+        if (!extras.includes(tp)) extras.push(tp);
       }
       persist(ctx, env, extras);
       const hub = hubOf(ctx);
@@ -1672,10 +1679,10 @@ export function createSocialHandlers(protocol) {
           env.ps.guildInvites = env.ps.guildInvites.filter((inv) => inv.guildId !== gid);
         }
         persist(ctx, env);
-        return { l2i3st: ids, a2g3ree: agree, r2e3s: 1, m2s3g: "ok" };
+        return { l2i3st: ids.map((id) => item(15338, "l2i3st", { g2u3ild_id: id })), a2g3ree: agree, r2e3s: 1, m2s3g: "ok" };
       }
       if (guildOfPlayer(env.db, env.player)) {
-        return { l2i3st: ids, a2g3ree: agree, r2e3s: 0, m2s3g: "已加入公会" };
+        return { l2i3st: ids.map((id) => item(15338, "l2i3st", { g2u3ild_id: id })), a2g3ree: agree, r2e3s: 0, m2s3g: "已加入公会" };
       }
       let joinedGuild = null;
       for (const gid of ids) {
@@ -1683,8 +1690,8 @@ export function createSocialHandlers(protocol) {
         const exists = env.ps.guildInvites.some((inv) => inv.guildId === gid);
         if (!guild || !exists) continue;
         if (guild.members.length >= guild.maxMembers) continue;
-        ensureGuildMembership(guild, env.player, 20, env.nowSec);
-        setGuildId(env.player, guild.id);
+        ensureGuildMembership(guild, env.player, 10, env.nowSec);
+        setGuildId(env.player, guild.id, guild.name, 10);
         touchIndex(env.db, env.player);
         addGuildLog(guild, 12, env.player.name || "", "", env.nowSec);
         joinedGuild = guild;
@@ -1697,7 +1704,12 @@ export function createSocialHandlers(protocol) {
         pushGuildMemCount(hub, joinedGuild, { excludePlayerId: env.player.id });
         pushGuildInfo(hub, joinedGuild, { excludePlayerId: env.player.id });
       }
-      return { l2i3st: ids, a2g3ree: agree, r2e3s: 1, m2s3g: "ok" };
+      return {
+        l2i3st: ids.map((id) => item(15338, "l2i3st", { g2u3ild_id: id })),
+        a2g3ree: agree,
+        r2e3s: joinedGuild ? 1 : 0,
+        m2s3g: joinedGuild ? "ok" : "公会邀请已失效或已满",
+      };
     },
     { note: "同意/拒绝公会邀请（写）；agree!=0 接受" },
   );
@@ -1960,15 +1972,17 @@ export function createSocialHandlers(protocol) {
       if (!env) return { c2o3de: 0, m2s3g: "no player", p2l3ayer_id: 0, r2e3ward_type: 0 };
       const guild = guildOfPlayer(env.db, env.player);
       const targetId = toNum(ctx.data.p2l3ayer_id);
-      const rewardType = clampInt(ctx.data.r2e3ward_type, -128, 127);
+      const rewardType = clampInt(ctx.data.r2e3ward_type, 1, 3);
       if (!guild) return { c2o3de: 0, m2s3g: "未加入公会", p2l3ayer_id: targetId, r2e3ward_type: rewardType };
+      const me = memberOf(guild, env.player.id);
+      if (targetId !== toNum(env.player.id) && (!me || asInt(me.post, 0) < 80)) {
+        return { c2o3de: 0, m2s3g: "权限不足", p2l3ayer_id: targetId, r2e3ward_type: rewardType };
+      }
       if (!memberOf(guild, targetId)) {
         return { c2o3de: 0, m2s3g: "成员不存在", p2l3ayer_id: targetId, r2e3ward_type: rewardType };
       }
-      if (rewardType >= 1 && rewardType <= 3) {
-        guild.memberRewardTypes[String(targetId)] = rewardType;
-      }
-      const key = `${targetId}:${rewardType}`;
+      guild.memberRewardTypes[String(targetId)] = rewardType;
+      const key = `${targetId}`;
       if (!guild.claims.includes(key)) {
         guild.claims.push(key);
         const cfg = guildBuildCfg(ctx.config);
@@ -1976,7 +1990,6 @@ export function createSocialHandlers(protocol) {
         const { rewardStr } = guildBuildLevelFor(cfg, buildVal);
         const core = env.player && env.player.state && env.player.state.core;
         if (core && core.currency && rewardStr && targetId === toNum(env.player.id)) {
-          // 发放 g4u5ild_build_cfg[2] 对应的公会贡献/货币（按 10% 成员份额幂等入账）
           const re = /\{\s*(\d+)\s*,\s*(\d+)\s*\}/g;
           let m;
           while ((m = re.exec(rewardStr))) {
@@ -2059,7 +2072,22 @@ export function createSocialHandlers(protocol) {
         item(schemaId, arrayName, {
           ...info,
           v2i3gour_give_status: env.ps.gifts.sent[key] ? 1 : 0,
-          v2i3gour_gain_status: env.ps.gifts.received[key] ? 1 : 0,
+          v2i3gour_gain_status: env.ps.gifts.received[key]
+            ? 1
+            : (env.ps.gifts.inbox && env.ps.gifts.inbox[key] ? 2 : 0),
+        }),
+      );
+    }
+    for (const id of env.ps.blocked || []) {
+      const p = ctx.store.getPlayer(id);
+      if (!p) continue;
+      const info = playerInfo(env.db, p, hub);
+      out.push(
+        item(schemaId, arrayName, {
+          ...info,
+          t2y3pe: 1,
+          v2i3gour_give_status: 1,
+          v2i3gour_gain_status: 0,
         }),
       );
     }
@@ -2489,6 +2517,9 @@ export function createSocialHandlers(protocol) {
         }
       }
       env.ps.gifts.inbox = kept;
+      if (succ.length > 0) {
+        grantItems(ctx, [{ id: 7, num: succ.length * 10 }]);
+      }
       persist(ctx, env);
       return {
         c2o3de: 1,
@@ -2558,7 +2589,7 @@ export function createSocialHandlers(protocol) {
         return { c2o3de: 1, m2s3g: "ok" };
       }
       if (text.length > 200) return { c2o3de: 0, m2s3g: "消息过长" };
-      if (channel === 4) {
+      if (channel === 4 || channel === 16) {
         const guild = guildOfPlayer(env.db, env.player);
         if (!guild) return { c2o3de: 0, m2s3g: "未加入公会" };
       }
@@ -2579,7 +2610,7 @@ export function createSocialHandlers(protocol) {
       const push = messagePush(record);
       if (channel === PRIVATE_CHANNEL) {
         hubSendPlayer(hub, targetId, 11606, push);
-      } else if (channel === 4) {
+      } else if (channel === 4 || channel === 16) {
         hubSendGuild(hub, record.guildId, 11606, push, { excludePlayerId: env.player.id });
       } else if (channel !== 25) {
         hubBroadcast(hub, 11606, push, { excludePlayerId: env.player.id });
@@ -2604,8 +2635,18 @@ export function createSocialHandlers(protocol) {
       if (!env) return { m2s3g_list: [], p2r3ivate_tar: [] };
       const visible = env.db.messages.filter((m) => {
         const channel = asInt(m.channel, 0);
-        if (channel === PRIVATE_CHANNEL) return m.playerId === env.player.id || m.targetPlayerId === env.player.id;
-        if (channel === 4) {
+        if (channel === PRIVATE_CHANNEL) {
+          const isMine = m.playerId === env.player.id || m.targetPlayerId === env.player.id;
+          if (!isMine) return false;
+          const other = m.playerId === env.player.id ? m.targetPlayerId : m.playerId;
+          const delPeers = env.player.state?.socialExt?.chat?.deletedPeers;
+          if (delPeers && typeof delPeers === "object") {
+            const delAt = asInt(delPeers[String(other)], 0);
+            if (delAt > 0 && asInt(m.talkTime, 0) * 1000 <= delAt) return false;
+          }
+          return true;
+        }
+        if (channel === 4 || channel === 16) {
           const guild = guildOfPlayer(env.db, env.player);
           return !!guild && m.guildId === guild.id;
         }

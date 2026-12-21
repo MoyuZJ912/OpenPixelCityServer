@@ -406,7 +406,7 @@ function settleJxjzBattle(ctx, db, st) {
     battleType: 31714,
     maxRounds: 20,
     seed: simSeed,
-    saveReplay: false,
+    saveReplay: true,
   });
   const win = sim ? sim.win : simulateBattleWin(selfFc, enemy.enemyFc, seed);
 
@@ -908,7 +908,7 @@ export function createJxjzHandlers(protocol) {
         const st = ensureJxjzState(ctx, db);
         const gid = toNum(ctx.data?.g2o3ods_id, 0);
         if (st.race !== 1) return fillReply(protocol, 31708, { c2o3de: 0, m2s3g: "未报名", g2o3ods_id: gid });
-        const slot = st.shopGoods.find((g) => g.g2o3ods_id === gid);
+        const slot = st.shopGoods.find((g) => g.g2o3ods_id === gid && g.i2s3_buy !== 1);
         if (!slot || slot.i2s3_buy === 1) {
           return fillReply(protocol, 31708, { c2o3de: 0, m2s3g: "商品不可购买", g2o3ods_id: gid });
         }
@@ -1121,6 +1121,7 @@ export function createJxjzHandlers(protocol) {
       fn(ctx) {
         const { acc, db } = loadLandDb(ctx.store);
         const st = ensureJxjzState(ctx, db);
+        if (st.race !== 1) return fillReply(protocol, 31715, { j2x3_rand: [] });
         const keys = Object.keys(getJxPool(ctx.config)).map((k) => toNum(k, 0)).filter((n) => n > 0);
         const pick = pickDistinct(keys, 3, `${nowSec(ctx)}:${st.winCount}:${st.jxList.length}:jx`);
         st.pendingJxRand = pick;
@@ -1137,6 +1138,9 @@ export function createJxjzHandlers(protocol) {
         const { acc, db } = loadLandDb(ctx.store);
         const st = ensureJxjzState(ctx, db);
         const jxId = toNum(ctx.data?.j2x3_id, 0);
+        if (st.race !== 1) {
+          return fillReply(protocol, 31716, { j2x3_id: jxId, c2o3de: 0, m2s3g: "未报名", j2x3_list: st.jxList });
+        }
         if (!st.pendingJxRand.includes(jxId)) {
           return fillReply(protocol, 31716, { j2x3_id: jxId, c2o3de: 0, m2s3g: "不在当前候选将星中", j2x3_list: st.jxList });
         }
@@ -1158,6 +1162,7 @@ export function createJxjzHandlers(protocol) {
       fn(ctx) {
         const { acc, db } = loadLandDb(ctx.store);
         const st = ensureJxjzState(ctx, db);
+        if (st.race !== 1) return fillReply(protocol, 31717, { b2e3ast_rand: [] });
         const ids = getBeastBaseIds(ctx.config);
         const pick = pickDistinct(ids, 3, `${nowSec(ctx)}:${st.winCount}:${st.beasts.length}:bs`);
         st.pendingBeastRand = pick;
@@ -1174,10 +1179,18 @@ export function createJxjzHandlers(protocol) {
         const { acc, db } = loadLandDb(ctx.store);
         const st = ensureJxjzState(ctx, db);
         const bid = toNum(ctx.data?.b2e3ast_id, 0);
+        if (st.race !== 1) {
+          return fillReply(protocol, 31718, { b2e3ast_id: bid, c2o3de: 0, m2s3g: "未报名", b2e3ast_list: st.beasts });
+        }
         if (!st.pendingBeastRand.includes(bid)) {
           return fillReply(protocol, 31718, { b2e3ast_id: bid, c2o3de: 0, m2s3g: "不在当前候选魔宠中", b2e3ast_list: st.beasts });
         }
-        st.beasts.push({ b2a3se_id: bid, s2t3ar: 3, p2o3s: st.beasts.length < 3 ? st.beasts.length + 1 : 0 });
+        const usedBeastPos = new Set(st.beasts.map((b) => toNum(b.p2o3s, 0)).filter((p) => p > 0));
+        let bPos = 0;
+        for (let p = 1; p <= 3; p++) {
+          if (!usedBeastPos.has(p)) { bPos = p; break; }
+        }
+        st.beasts.push({ b2a3se_id: bid, s2t3ar: 3, p2o3s: bPos });
         applyMergeRules(st, ctx.config, 2);
         st.pendingBeastRand = [];
         syncRanking(ctx, db, st);

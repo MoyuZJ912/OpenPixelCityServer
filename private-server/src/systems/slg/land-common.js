@@ -376,5 +376,15 @@ export function playerIdStr(v) {
 }
 
 export function readOpenDay(ctx) {
-  return Math.max(1, toNum(ctx?.player?.state?.core?.openDay, 1));
+  const p = ctx?.player;
+  const openRaw = p?.openTime ?? p?.createdAt ?? 0;
+  const openMs = typeof openRaw === "string" ? Date.parse(openRaw) : (openRaw > 1e12 ? openRaw : openRaw * 1000);
+  if (Number.isFinite(openMs) && openMs > 0) {
+    const nowS = nowSec(ctx);
+    const offset = 8 * 3600;
+    const openDayIdx = Math.floor((Math.floor(openMs / 1000) + offset) / DAY_SEC);
+    const nowDayIdx = Math.floor((nowS + offset) / DAY_SEC);
+    return Math.max(1, nowDayIdx - openDayIdx + 1);
+  }
+  return Math.max(1, toNum(p?.state?.core?.openDay, 1));
 }

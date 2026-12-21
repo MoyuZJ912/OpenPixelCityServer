@@ -362,6 +362,7 @@ export function resolveUnionForPlayer(ctx, extDb, socialDb) {
   }
   if (union.donateDay !== day) {
     union.donateDay = day;
+    union.donate = 0;
   }
   return { union, guild, ucfg };
 }

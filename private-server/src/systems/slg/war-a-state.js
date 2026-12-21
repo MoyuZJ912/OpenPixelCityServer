@@ -941,7 +941,7 @@ export function buildFworldBattlePack(player, enemy, config, campType, result, s
     s2k3inid: 0,
     b2u3ff_list: [],
     b2o3ss: 0,
-    m2t3ype: 0,
+    m2t3ype: 1,
     s2h3ow_type: 0,
     e2x3tra_attr: [],
     l2o3ver_units: [],

@@ -718,8 +718,14 @@ export function buildXkhjHandlers(protocol) {
 
         for (const { boxId, num, boxCfg } of plan) {
           const inBox = toNum(state.boxList[String(boxId)], 0);
-          state.boxList[String(boxId)] = Math.max(0, inBox - num);
-          if (bagCount(core, boxId) >= num) spendItems(ctx, [{ id: boxId, num }]);
+          const inBag = bagCount(core, boxId);
+          if (inBag >= num) {
+            spendItems(ctx, [{ id: boxId, num }]);
+            state.boxList[String(boxId)] = Math.max(0, inBox - num);
+          } else {
+            if (inBag > 0) spendItems(ctx, [{ id: boxId, num: inBag }]);
+            state.boxList[String(boxId)] = Math.max(0, inBox - (num - inBag));
+          }
 
           const rwdCfg = Object.values(sheet12).find(
             (r) => toNum(r?.box_id, 0) === boxId && toNum(r?.cycle, 1) === state.cycle,
@@ -954,6 +960,8 @@ export function buildXkhjHandlers(protocol) {
             return fillReply(protocol, 18419, { code: 0, msg: "奖励已领取", player_id: playerId, id, from });
           }
           if (ownSlot) ownSlot.isReward = 1;
+        } else if (!Array.isArray(aid.helpers) || !aid.helpers.includes(brief.id)) {
+          return fillReply(protocol, 18419, { code: 0, msg: "未参与助战", player_id: playerId, id, from });
         }
         state.aidedIds[aidKey] = true;
         recordRewardsInState(ctx, state, aid.reward || [{ id: 20300401, num: 50 }]);

@@ -506,6 +506,10 @@ export function buildArmyCoreHandlers(protocol) {
         if (!ctx.player) return fillReply(protocol, 15334, { r2e3s: 0, m2s3g: "no player" });
         const { guild } = readGuildOfPlayer(ctx.store, ctx.player);
         if (!guild) return fillReply(protocol, 15334, { r2e3s: 0, m2s3g: "未加入公会" });
+        const me = guild.members.find((m) => toNum(m.playerId) === safePlayerBrief(ctx.player).id);
+        if (!me || asInt(me.post, 0) < 80) {
+          return fillReply(protocol, 15334, { r2e3s: 0, m2s3g: "权限不足" });
+        }
         const title = String(ctx.data?.t2i3tle || "").trim().slice(0, 64);
         const content = String(ctx.data?.c2o3ntent || "").trim().slice(0, 500);
         if (!title && !content) {
@@ -676,16 +680,41 @@ export function buildArmyCoreHandlers(protocol) {
         persistBoth(ctx, acc);
         const socialDb = readSocialDb(ctx.store);
         const ranks = buildDungeonRankList(dgn.ranks, ctx.store, socialDb);
-        notifyGuild(ctx, guild.id, 15360, {
-          c2u3r_id: dgn.curId,
-          h2p: dgn.hp,
-          m2a3x_hp: dgn.maxHp,
-          i2s3_skip: dgn.curId > 1 ? 1 : 0,
-          r2a3nk_list: ranks,
-          t2i3mes: 0,
-          b2u3y_times: 0,
-          d2u3n_reward: [],
-        }, { excludePlayerId: brief.id });
+        const guildMembers = readGuildMembers(ctx.store, guild, socialDb);
+        const push15360To = (pid, mPlayer) => {
+          const mPa = ensurePlayerArmy(mPlayer, ctx);
+          const payload = fillReply(protocol, 15360, {
+            c2u3r_id: dgn.curId,
+            h2p: dgn.hp,
+            m2a3x_hp: dgn.maxHp,
+            i2s3_skip: dgn.curId > 1 ? 1 : 0,
+            r2a3nk_list: ranks,
+            t2i3mes: mPa.dungeon.usedTimes,
+            b2u3y_times: mPa.dungeon.buyTimes,
+            d2u3n_reward: mPa.dungeon.claimedRewards.map((id) => ({ i2d: id })),
+          });
+          if (pid === brief.id && typeof ctx.send === "function") ctx.send(15360, payload);
+          else if (ctx.hub && typeof ctx.hub.sendToPlayer === "function") ctx.hub.sendToPlayer(pid, 15360, payload);
+        };
+        if (typeof ctx.send === "function") {
+          ctx.send(15362, fillReply(protocol, 15362, {
+            i2d: stageId,
+            r2e3sult: 1,
+            r2e3ward: reward.map((r) => ({ b2a3se_id: r.id, n2u3m: r.num })),
+            r2e3play_id: sim.playId || 0,
+            b2a3ttle_type: 5,
+            r2o3und_end: sim.roundEnd || 1,
+            r2o3und_max: sim.roundMax || 15,
+            o2b3jects: sim.o2b3jects || [],
+            p2_3stat: sim.p2_3stat || [],
+            h2p: dgn.hp,
+            m2a3x_hp: dgn.maxHp,
+            l2a3st_hp: Math.max(0, dgn.hp + hurt),
+          }));
+        }
+        for (const m of guildMembers) {
+          if (m && m.player) push15360To(m.playerId, m.player);
+        }
         if (killed) {
           notifyGuild(ctx, guild.id, 15367, { p2a3ss_log: dgn.passLog.slice(0, 15) }, { excludePlayerId: brief.id });
         }
@@ -723,16 +752,39 @@ export function buildArmyCoreHandlers(protocol) {
         persistBoth(ctx, acc);
         const socialDb = readSocialDb(ctx.store);
         const ranks = buildDungeonRankList(dgn.ranks, ctx.store, socialDb);
-        notifyGuild(ctx, guild.id, 15360, {
-          c2u3r_id: dgn.curId,
-          h2p: dgn.hp,
-          m2a3x_hp: dgn.maxHp,
-          i2s3_skip: dgn.curId > 1 ? 1 : 0,
-          r2a3nk_list: ranks,
-          t2i3mes: 0,
-          b2u3y_times: 0,
-          d2u3n_reward: [],
-        }, { excludePlayerId: brief.id });
+        const guildMembers = readGuildMembers(ctx.store, guild, socialDb);
+        if (typeof ctx.send === "function") {
+          ctx.send(15362, fillReply(protocol, 15362, {
+            i2d: stageId,
+            r2e3sult: 1,
+            r2e3ward: reward.map((r) => ({ b2a3se_id: r.id, n2u3m: r.num })),
+            r2e3play_id: 0,
+            b2a3ttle_type: 5,
+            r2o3und_end: 1,
+            r2o3und_max: 15,
+            o2b3jects: [],
+            p2_3stat: [],
+            h2p: dgn.hp,
+            m2a3x_hp: dgn.maxHp,
+            l2a3st_hp: Math.max(0, dgn.hp + hurt),
+          }));
+        }
+        for (const m of guildMembers) {
+          if (!m || !m.player) continue;
+          const mPa = ensurePlayerArmy(m.player, ctx);
+          const payload = fillReply(protocol, 15360, {
+            c2u3r_id: dgn.curId,
+            h2p: dgn.hp,
+            m2a3x_hp: dgn.maxHp,
+            i2s3_skip: dgn.curId > 1 ? 1 : 0,
+            r2a3nk_list: ranks,
+            t2i3mes: mPa.dungeon.usedTimes,
+            b2u3y_times: mPa.dungeon.buyTimes,
+            d2u3n_reward: mPa.dungeon.claimedRewards.map((id) => ({ i2d: id })),
+          });
+          if (m.playerId === brief.id && typeof ctx.send === "function") ctx.send(15360, payload);
+          else if (ctx.hub && typeof ctx.hub.sendToPlayer === "function") ctx.hub.sendToPlayer(m.playerId, 15360, payload);
+        }
         if (killed) {
           notifyGuild(ctx, guild.id, 15367, { p2a3ss_log: dgn.passLog.slice(0, 15) }, { excludePlayerId: brief.id });
         }
@@ -797,7 +849,10 @@ export function buildArmyCoreHandlers(protocol) {
         }
         const { db } = loadArmyDb(ctx.store);
         const ga = ensureGuildArmy(db, guild.id, ctx);
-        if (asInt(ga.dungeon.curId, 1) <= stageId) {
+        const maxStage = dungeonMaxStageId(ctx.config);
+        const curId = asInt(ga.dungeon.curId, 1);
+        const stageCleared = curId > stageId || (stageId === maxStage && curId === maxStage && asInt(ga.dungeon.hp, 1) <= 0);
+        if (!stageCleared) {
           return fillReply(protocol, 15366, { c2o3de: 0, m2s3g: "关卡尚未通关", i2d: stageId });
         }
         const stageRow = dungeonStageRow(ctx.config, stageId);

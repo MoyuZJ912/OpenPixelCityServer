@@ -372,7 +372,7 @@ function resolveBattle(ctx, protocol, acc, db, kd, st, cfg, campType) {
   kd.logs.unshift(logEntry);
   if (kd.logs.length > 200) kd.logs.length = 200;
 
-  kd.replays[String(sec)] = {
+  kd.replays[String(replayId)] = {
     t2i3me: sec,
     o2b3ject_list: [
       { g2r3oup: 1, p2l3ayer_id: toInt64Str(brief.id), n2a3me: brief.name, s2e3rver_id: 1, l2e3v: brief.level, s2h3ow: getShows(ctx.player) },
@@ -607,7 +607,9 @@ export function buildKfdanHandlers({ protocol }) {
         const req = reqArg ?? ctx?.data ?? {};
         const { kd } = ensureKfdanState(ctx);
         const time = asInt(req?.t2i3me, 0);
-        const hit = time > 0 ? kd.replays?.[String(time)] : null;
+        const hit = time > 0
+          ? (kd.replays?.[String(time)] || Object.values(kd.replays || {}).find((r) => r && asInt(r.t2i3me, 0) === time))
+          : null;
         const replay = hit && typeof hit === "object"
           ? hit
           : { t2i3me: time, o2b3ject_list: [], p2a3ck_list: [] };

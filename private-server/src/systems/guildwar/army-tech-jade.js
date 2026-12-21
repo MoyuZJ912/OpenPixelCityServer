@@ -158,7 +158,7 @@ function computeMedalInfo(config, guild, socialDb, store, pa, selfPlayer) {
       for (const mem of members) {
         const v = medalMetricOfPlayer(mid, mem, pa);
         if (v > maxVal) maxVal = v;
-        if (v >= limit || (mid !== 1 && v >= lv)) count++;
+        if (v >= limit) count++;
       }
       if (count >= needNum && lv > highestLv) highestLv = lv;
       levList.push({
@@ -651,9 +651,12 @@ export function buildArmyTechJadeHandlers(protocol) {
         if (!removeBagItem(core, itemUid, 1)) {
           return fillReply(protocol, 22802, { r2e3s: 0, m2s3g: "扣除宝玉失败" });
         }
-        if (oldBase > 0) addBagItem(core, oldBase, 1, ctx.config);
+        if (oldBase > 0) addBagItem(core, oldBase, 1, ctx.config, { allowOverflow: true });
         pa.jade[jadeId][pos] = baseId;
         savePlayer(ctx);
+        if (typeof ctx.send === "function") {
+          ctx.send(22801, fillReply(protocol, 22801, { j2a3de_id: jadeId, p2o3s_list: buildJadePosList(ctx.config, pa.jade[jadeId]) }));
+        }
         return fillReply(protocol, 22802, { r2e3s: 1, m2s3g: "ok" });
       },
     },
@@ -671,9 +674,12 @@ export function buildArmyTechJadeHandlers(protocol) {
         const curBase = asInt(pa.jade[jadeId][pos], 0);
         if (curBase <= 0) return fillReply(protocol, 22803, { r2e3s: 0, m2s3g: "该槽位无宝玉" });
         const { core } = ensureCore(ctx.player, ctx.config);
-        addBagItem(core, curBase, 1, ctx.config);
+        addBagItem(core, curBase, 1, ctx.config, { allowOverflow: true });
         delete pa.jade[jadeId][pos];
         savePlayer(ctx);
+        if (typeof ctx.send === "function") {
+          ctx.send(22801, fillReply(protocol, 22801, { j2a3de_id: jadeId, p2o3s_list: buildJadePosList(ctx.config, pa.jade[jadeId]) }));
+        }
         return fillReply(protocol, 22803, { r2e3s: 1, m2s3g: "ok" });
       },
     },
@@ -699,12 +705,15 @@ export function buildArmyTechJadeHandlers(protocol) {
           const baseId = asInt(item.b2a3se_id, 0);
           const oldBase = asInt(pa.jade[jadeId][pos], 0);
           if (!removeBagItem(core, itemUid, 1)) continue;
-          if (oldBase > 0) addBagItem(core, oldBase, 1, ctx.config);
+          if (oldBase > 0) addBagItem(core, oldBase, 1, ctx.config, { allowOverflow: true });
           pa.jade[jadeId][pos] = baseId;
           changed++;
         }
         if (changed === 0) return fillReply(protocol, 22804, { r2e3s: 0, m2s3g: "没有可镶嵌的宝玉" });
         savePlayer(ctx);
+        if (typeof ctx.send === "function") {
+          ctx.send(22801, fillReply(protocol, 22801, { j2a3de_id: jadeId, p2o3s_list: buildJadePosList(ctx.config, pa.jade[jadeId]) }));
+        }
         return fillReply(protocol, 22804, { r2e3s: 1, m2s3g: "ok" });
       },
     },
@@ -722,10 +731,13 @@ export function buildArmyTechJadeHandlers(protocol) {
         const entries = Object.entries(pa.jade[jadeId]);
         if (entries.length === 0) return fillReply(protocol, 22805, { r2e3s: 0, m2s3g: "没有可卸下的宝玉" });
         for (const [posStr, baseId] of entries) {
-          if (asInt(baseId, 0) > 0) addBagItem(core, asInt(baseId, 0), 1, ctx.config);
+          if (asInt(baseId, 0) > 0) addBagItem(core, asInt(baseId, 0), 1, ctx.config, { allowOverflow: true });
           delete pa.jade[jadeId][posStr];
         }
         savePlayer(ctx);
+        if (typeof ctx.send === "function") {
+          ctx.send(22801, fillReply(protocol, 22801, { j2a3de_id: jadeId, p2o3s_list: buildJadePosList(ctx.config, pa.jade[jadeId]) }));
+        }
         return fillReply(protocol, 22805, { r2e3s: 1, m2s3g: "ok" });
       },
     },
@@ -765,8 +777,11 @@ export function buildArmyTechJadeHandlers(protocol) {
         }
         const nextBaseId = asInt(nextRow.b2a3se_id, curBase);
         if (usingSlot) pa.jade[jadeId][pos] = nextBaseId;
-        else addBagItem(core, nextBaseId, 1, ctx.config);
+        else addBagItem(core, nextBaseId, 1, ctx.config, { allowOverflow: true });
         savePlayer(ctx);
+        if (usingSlot && typeof ctx.send === "function") {
+          ctx.send(22801, fillReply(protocol, 22801, { j2a3de_id: jadeId, p2o3s_list: buildJadePosList(ctx.config, pa.jade[jadeId]) }));
+        }
         return fillReply(protocol, 22806, { r2e3s: 1, m2s3g: "ok" });
       },
     },
@@ -816,6 +831,9 @@ export function buildArmyTechJadeHandlers(protocol) {
         }
         for (const upd of plan.updates) pa.jade[jadeId][upd.pos] = upd.to;
         savePlayer(ctx);
+        if (typeof ctx.send === "function") {
+          ctx.send(22801, fillReply(protocol, 22801, { j2a3de_id: jadeId, p2o3s_list: buildJadePosList(ctx.config, pa.jade[jadeId]) }));
+        }
         return fillReply(protocol, 22809, { j2a3de_id: jadeId, r2e3s: 1, m2s3g: "ok" });
       },
     },

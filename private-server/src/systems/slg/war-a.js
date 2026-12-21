@@ -141,13 +141,15 @@ function getKingActivePair(kingDb) {
   const fighters = Array.isArray(kingDb.fighters) ? kingDb.fighters : [];
   const f0 = fighters[0] || makeNpcEntry(0);
   const f1 = fighters[1] || makeNpcEntry(1);
-  const pair = kingDb.activePair || {};
-  return {
-    leftId: parsePosInt64(pair.leftId) || f0.id,
-    rightId: parsePosInt64(pair.rightId) || f1.id,
-    recordId: parsePosInt64(pair.recordId) || 3140001,
-    stage: clampInt(toNum(pair.stage, 3), 1, 8),
-  };
+  if (!kingDb.activePair || typeof kingDb.activePair !== "object") {
+    kingDb.activePair = {};
+  }
+  const pair = kingDb.activePair;
+  if (!parsePosInt64(pair.leftId)) pair.leftId = f0.id;
+  if (!parsePosInt64(pair.rightId)) pair.rightId = f1.id;
+  if (!parsePosInt64(pair.recordId)) pair.recordId = 3140001;
+  pair.stage = clampInt(toNum(pair.stage, 3), 1, 8);
+  return pair;
 }
 
 function buildPeakRoomSnapshot(realmDb, roomNum, player, store, config, rState, ts) {

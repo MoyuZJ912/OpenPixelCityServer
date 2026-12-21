@@ -217,15 +217,15 @@ function makeAidHandlers({
           : [];
         const picked = [];
         for (const a of st.awards) {
+          if (toNum(a.s2t3atue, 0) !== 0) continue;
           if (reqIds.length === 0 || reqIds.includes(toNum(a.a2w3ard_id, 0))) {
             a.s2t3atue = 1;
             picked.push(a);
-            if (reqIds.length === 0) break;
+            break;
           }
         }
-        if (picked.length === 0 && st.awards[0]) {
-          st.awards[0].s2t3atue = 1;
-          picked.push(st.awards[0]);
+        if (picked.length === 0) {
+          return fillReply(protocol, requestId, { r2e3s: 0, m2s3g: "没有可求助的奖励" });
         }
         const reward = [];
         for (const a of picked) {
@@ -234,12 +234,17 @@ function makeAidHandlers({
           }
         }
         const list = ensureScopeList(db, scope.id);
+        const guildMem = socialDb?.guilds?.[String(scope.id)]?.members?.find((m) => toNum(m?.playerId, 0) === toNum(ctx.player.id, 0))
+          || scope.guild?.members?.find((m) => toNum(m?.playerId, 0) === toNum(ctx.player.id, 0));
+        const officerLv = guildMem
+          ? Math.max(0, toNum(guildMem.post, 0))
+          : Math.max(1, toNum(ctx.player?.state?.economy?.officer?.level, 1));
         const entry = {
           id: toNum(ctx.player.id, 0),
           playerId: toNum(ctx.player.id, 0),
           playerName: ctx.player.name || `玩家${ctx.player.id}`,
           playerLevel: clampInt(ctx.player.level, 1, 65535),
-          officer: clampInt(scope.post || 1, 1, 255),
+          officer: officerLv,
           startTime: sec,
           overTime: sec + Math.max(60, cfg.aidTime),
           needTimes: Math.max(1, cfg.needTimes),
@@ -541,13 +546,13 @@ export function registerChatExt(dispatch, deps) {
         const delSeq = del && typeof del === "object" ? toNum(del.msgSeq, 0) : 0;
         const msgs = [];
         for (const m of socialDb.messages) {
-          if (!m || typeof m !== "object" || toNum(m.channel, 0) !== 3) continue;
+          if (!m || typeof m !== "object" || toNum(m.channel, 0) !== 5) continue;
           const from = toNum(m.playerId, 0);
           const to = toNum(m.targetPlayerId, 0);
           if ((from === myId && to === targetId) || (from === targetId && to === myId)) {
-            const tMs = toNum(m.timeMs, 0) || toNum(m.time, 0) * 1000;
+            const tMs = toNum(m.timeMs, 0) || toNum(m.talkTime ?? m.time, 0) * 1000;
             if (delMs > 0 && tMs > 0 && tMs <= delMs) continue;
-            msgs.push({ c2h3annel: 3, m2s3g: String(m.msg || "") });
+            msgs.push({ c2h3annel: 5, m2s3g: String(m.msg || "") });
           }
         }
         for (const m of db.privateMessages) {
