@@ -9,10 +9,13 @@
 //   hangUp      挂机状态（gainTime / 快速次数 / 统计次数）
 //
 // 16001 的结算直接由服务端判定并主动推送 16002；16002 不是 C→S 协议。
-import { ensureCore, toInt, parseGain, grantRewards } from "../core/state.js";
+import { ensureCore, toInt, parseGain, grantRewards, consumeRewards, pushPlayerLevelUp, pushRewardTip } from "../core/state.js";
+import { playerInfo } from "../core/player.js";
+import { ensureCityState, tables as cityTables, globalBuildBonus } from "../core/city-logic.js";
 import { recordProgressionEvent } from "../progression.js";
 import { recordMainTaskEvent } from "../core/task.js";
 import { syncGuideTriggers } from "../guide-engine.js";
+import { simulateBattle, build30001Packet } from "./engine.js";
 
 const PATH = "systems/battle/mainline.js";
 const GUARD_CFG = "m4a5in_guard_cfg";
@@ -124,7 +127,45 @@ export function ensureMainlineState(player) {
       changed = true;
     }
   }
+  if (typeof st.hangUp.day !== "string") {
+    st.hangUp.day = "";
+    changed = true;
+  }
   return { st, changed };
+}
+
+function hangupDayKey(nowSec) {
+  const shifted = Math.floor(Number(nowSec) || 0) + 8 * 3600;
+  const d = new Date(shifted * 1000);
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+}
+
+function syncHangupDay(h, nowSec) {
+  const dk = hangupDayKey(nowSec);
+  if (!h.day) {
+    h.day = dk;
+    return true;
+  }
+  if (h.day !== dk) {
+    h.day = dk;
+    h.freeUsed = 0;
+    h.paidUsed = 0;
+    h.doneCount = 0;
+    h.fastCount = 0;
+    return true;
+  }
+  return false;
+}
+
+/** 读取 h4a5ng_up_cfg[3]：与客户端 bc1fgQkHgxx 一致，按 paidUsed + extraUsed + 1 取星钻消耗。 */
+function quickHangupPaidCost(config, paidUsed, extraUsed = 0) {
+  const table = configTable(config, HANG_CFG, "3");
+  const keys = Object.keys(table).map((k) => toInt(k, 0)).filter((k) => k > 0).sort((a, b) => a - b);
+  if (!keys.length) return [];
+  const step = Math.min(keys.length, Math.max(1, toInt(paidUsed, 0) + toInt(extraUsed, 0) + 1));
+  const row = table[String(keys[step - 1])] || table[String(step)];
+  if (!row) return [];
+  return parseGainRows(row.l2o3ss);
 }
 
 export function mainlineNextGuard(config, st) {
@@ -246,35 +287,65 @@ export function mainlineStartGuard(ctx) {
   save(ctx);
 
   const rewardView = gains.map((row) => ({ b2a3se_id: row.id, n2u3m: row.num }));
-  const playId = (toInt(ctx.player && ctx.player.id, 0) * 100027 + (toInt(ctx.serverNow, 0) % 1000003)) % 4294967296;
+  const playId = (toInt(ctx.player && ctx.player.id, 0) * 100027 + (toInt(ctx.serverNow, 0) % 1000003) + requested) % 4294967296;
+  const enemyFc = Math.max(200, toInt(row.f2c, Math.max(500, requested % 1000 * 300)));
+  const sim = simulateBattle({
+    player: ctx.player,
+    config: ctx.config,
+    enemyFc,
+    enemyName: String(row.n2a3me || `关卡${requested}`),
+    playId,
+    battleType: 1,
+  });
   const push = {
     g2u3ard: requested,
     l2e3v: levels.level,
     e2x3p: levels.exp,
     r2e3sult: 1,
     r2e3ward: rewardView,
-    r2e3play_id: int64(playId),
-    b2a3ttle_type: 0,
+    r2e3play_id: int64(sim.playId),
+    b2a3ttle_type: sim.battleType,
     r2e3sult1: 1,
-    r2o3und_end: 1,
-    r2o3und_max: 15,
-    o2b3jects: [],
-    p2_3stat: [],
+    r2o3und_end: sim.roundEnd,
+    r2o3und_max: sim.roundMax,
+    o2b3jects: sim.o2b3jects,
+    p2_3stat: sim.p2_3stat,
     old_l2e3v: levels.oldLevel,
     old_e2x3p: levels.oldExp,
   };
   const response = { c2o3de: 1, m2s3g: "ok", g2u3ard_id: requested, t2a3sk: taskView() };
 
-  // 先回 16001，再推 16002 结算，最后推进主线 type=1（冒险通关）并刷新任务/引导。
+  // 先回 16001，再推 30001 启动回合动画（win:true 与 16002.r2e3sult=1 保持一致），随后推 16002 结算、11101 属性同步、11112 升级弹窗，最后推进主线 type=1。
+  const warPkt = build30001Packet(sim, { battleType: sim.battleType, win: true });
   if (typeof ctx.reply === "function") {
     ctx.reply(response);
-    if (typeof ctx.send === "function") ctx.send(16002, push);
+    if (typeof ctx.send === "function") {
+      ctx.send(30001, warPkt);
+      ctx.send(16002, push);
+    }
+    pushPlayerSync(ctx);
+    pushPlayerLevelUp(ctx, levels);
     recordProgressionEvent(ctx, 1, requested);
     return null;
   }
-  if (typeof ctx.send === "function") ctx.send(16002, push);
+  if (typeof ctx.send === "function") {
+    ctx.send(30001, warPkt);
+    ctx.send(16002, push);
+  }
+  pushPlayerSync(ctx);
+  pushPlayerLevelUp(ctx, levels);
   recordProgressionEvent(ctx, 1, requested);
   return response;
+}
+
+function pushPlayerSync(ctx) {
+  if (typeof ctx.send !== "function") return;
+  try {
+    const info = playerInfo(ctx);
+    if (info) ctx.send(11101, info);
+  } catch {
+    // 刷新推送失败不影响战斗/领奖结算
+  }
 }
 
 function rewardRow(ctx, guardId) {
@@ -288,7 +359,9 @@ function claimGuardRewardsCore(ctx, requestedIds, batch) {
       ? { c2o3de: 0, m2s3g: "未进入角色", l2i3st: [] }
       : { c2o3de: 0, m2s3g: "未进入角色", g2u3ard_id: toInt(requestedIds[0], 0) };
   }
+  const oldLevel = toInt(ctx.player && ctx.player.level, 1);
   const claimed = [];
+  const allRewards = [];
   const seen = new Set();
   for (const raw of requestedIds) {
     const id = toInt(raw, 0);
@@ -307,7 +380,9 @@ function claimGuardRewardsCore(ctx, requestedIds, batch) {
       if (!batch) return { c2o3de: 0, m2s3g: "关卡未通关", g2u3ard_id: id };
       continue;
     }
-    grantRewardAndLevel(ctx, parseGainRows(row.r2e3ward));
+    const rws = parseGainRows(row.r2e3ward);
+    grantRewardAndLevel(ctx, rws);
+    allRewards.push(...rws);
     st.rewarded.push(id);
     claimed.push(id);
   }
@@ -317,6 +392,9 @@ function claimGuardRewardsCore(ctx, requestedIds, batch) {
       : { c2o3de: 0, m2s3g: "奖励不存在或已领取", g2u3ard_id: toInt(requestedIds[0], 0) };
   }
   save(ctx);
+  pushPlayerSync(ctx);
+  pushPlayerLevelUp(ctx, { oldLevel, level: toInt(ctx.player && ctx.player.level, oldLevel) });
+  pushRewardTip(ctx, allRewards, 1);
   // 章节奖励领取会推进主线 type=105，同时刷新引导（可能因等级提升满足 l2e3v）。
   recordMainTaskEvent(ctx, 105, 1);
   syncGuideTriggers(ctx);
@@ -463,7 +541,23 @@ function hangupRates(ctx, guardId) {
       rates.set(gain.id, (rates.get(gain.id) || 0) + gain.num);
     }
   }
-  return [...rates.entries()].map(([id, num]) => ({ id, num }));
+  // 接入主城已完工建筑全局加成(global_add_att)与繁荣度加成（每 100 繁荣 +1%，上限 +50%）
+  let bonusPct = 0;
+  try {
+    const cityR = ensureCityState(ctx.player);
+    if (cityR && cityR.city) {
+      const now = toInt(ctx.serverNow, Math.floor(Date.now() / 1000));
+      const gAdd = globalBuildBonus(cityTables(ctx.config), cityR.city, now);
+      if (gAdd > 0) bonusPct += gAdd / 100;
+    }
+    const prosp = toInt(ctx.player?.state?.core?.currency?.prosperity, 0);
+    if (prosp > 0) bonusPct += Math.min(50, Math.floor(prosp / 100));
+  } catch { /* ignore */ }
+  const factor = 1 + bonusPct / 100;
+  return [...rates.entries()].map(([id, num]) => ({
+    id,
+    num: Math.max(1, Math.round(num * factor)),
+  }));
 }
 
 function produceGoods(rates, seconds) {
@@ -476,7 +570,7 @@ function produceGoods(rates, seconds) {
 }
 
 function hangupCounts(st) {
-  const h = st.hangUp;
+  const h = (st && st.hangUp) || {};
   const freeUsed = Math.min(3, Math.max(0, toInt(h.freeUsed, 0)));
   const paidUsed = Math.min(3, Math.max(0, toInt(h.paidUsed, 0)));
   const done = Math.min(3, Math.max(0, toInt(h.doneCount, 0)));
@@ -500,12 +594,13 @@ export function mainlineHangupView(ctx) {
   if (!st) {
     return {
       s2u3m_goods: [], g2a3in_time: 0, f2a3st_count: 0, r2e3pair_count: 0,
-      c2o3st_count: [], m2a3x_time: 0, i2t3em_list: [],
+      c2o3st_count: hangupCounts(null), m2a3x_time: 0, i2t3em_list: [],
     };
   }
   const h = st.hangUp;
   let dirty = changed;
   const now = toInt(ctx.serverNow, Math.floor(Date.now() / 1000));
+  if (syncHangupDay(h, now)) dirty = true;
   if (!h.gainTime) {
     h.gainTime = now;
     dirty = true;
@@ -548,6 +643,8 @@ export function mainlineHangupClaim(ctx) {
   const levels = grantRewardAndLevel(ctx, goods);
   h.gainTime = now;
   save(ctx);
+  pushPlayerSync(ctx);
+  pushPlayerLevelUp(ctx, levels);
   recordProgressionEvent(ctx, 77, 1);
   return {
     c2o3de: 1,
@@ -566,13 +663,17 @@ export function mainlineHangupQuick(ctx) {
   if (!st) {
     return {
       c2o3de: 0, m2s3g: "未进入角色", f2a3st_count: 0, r2e3pair_count: 0,
-      c2o3st_count: [], g2o3ods: [], l2e3vel: 1, e2x3p: 0,
+      c2o3st_count: hangupCounts(null), g2o3ods: [], l2e3vel: 1, e2x3p: 0,
     };
   }
   const h = st.hangUp;
+  const now = toInt(ctx.serverNow, Math.floor(Date.now() / 1000));
+  const dayReset = syncHangupDay(h, now);
   let usedFree = Math.min(3, Math.max(0, toInt(h.freeUsed, 0)));
   let usedPaid = Math.min(3, Math.max(0, toInt(h.paidUsed, 0)));
+  const doneUsed = Math.min(3, Math.max(0, toInt(h.doneCount, 0)));
   if (usedFree >= 3 && usedPaid >= 3) {
+    if (dayReset) save(ctx);
     return {
       c2o3de: 0, m2s3g: "快速挂机次数已用完",
       f2a3st_count: Math.min(127, toInt(h.fastCount, 0)),
@@ -587,17 +688,32 @@ export function mainlineHangupQuick(ctx) {
     usedFree += 1;
     h.freeUsed = usedFree;
   } else {
+    const cost = quickHangupPaidCost(ctx.config, usedPaid, doneUsed);
+    const coreR = ensureCore(ctx.player, ctx.config);
+    if (!coreR || !cost.length || !consumeRewards(coreR.core, cost, ctx.config)) {
+      if (dayReset) save(ctx);
+      return {
+        c2o3de: 0, m2s3g: cost.length ? "星钻不足" : "快速挂机消耗配置缺失",
+        f2a3st_count: Math.min(127, toInt(h.fastCount, 0)),
+        r2e3pair_count: Math.min(127, toInt(h.repairCount, 0)),
+        c2o3st_count: hangupCounts(st),
+        g2o3ods: [],
+        l2e3vel: toInt(ctx.player.level, 1),
+        e2x3p: hangupLevels(ctx).exp,
+      };
+    }
     usedPaid += 1;
     h.paidUsed = usedPaid;
   }
   h.fastCount = Math.min(127, toInt(h.fastCount, 0) + 1);
-  h.doneCount = Math.min(3, Math.max(0, toInt(h.doneCount, 0)) + 1);
   const quickSec = Math.max(60, hangConfig(ctx.config, 6, 120) * 60);
   const goods = produceGoods(hangupRates(ctx, st.guard), quickSec);
   const oldLevels = hangupLevels(ctx);
-  if (goods.length) grantRewardAndLevel(ctx, goods);
-  h.gainTime = toInt(ctx.serverNow, Math.floor(Date.now() / 1000));
+  const levels = goods.length ? grantRewardAndLevel(ctx, goods) : null;
+  h.gainTime = now;
   save(ctx);
+  pushPlayerSync(ctx);
+  if (levels) pushPlayerLevelUp(ctx, levels);
   if (goods.length) recordProgressionEvent(ctx, 78, 1);
   return {
     c2o3de: 1,
@@ -628,9 +744,9 @@ export function registerMainlineBattle(dispatch) {
     note: "16022 分支任务次数：配置存在时累计购买次数；当前内容无分支配置，返回不存在",
   });
   dispatch.register(16400, (ctx) => mainlineHangupView(ctx), {
-    status: "partial",
+    status: "implemented",
     path: PATH,
-    note: "16400 挂机读取：按当前 guard 的 build_hang_up 速率计算累计收益；建筑/矿工加成因未接入而简化",
+    note: "16400 挂机读取：按当前 guard 的 build_hang_up 速率并叠加主城建筑/繁荣度加成计算累计收益",
   });
   return 4;
 }
@@ -647,4 +763,5 @@ export const _internal = {
   produceGoods,
   parseGainRows,
   lastGuardOfChapter,
+  quickHangupPaidCost,
 };

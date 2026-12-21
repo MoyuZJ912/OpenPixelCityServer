@@ -30,6 +30,7 @@ import { loadConfigs } from "../../src/config/index.js";
 import { createStore } from "../../src/storage/index.js";
 import { createDispatcher } from "../../src/systems/dispatch.js";
 import battle from "../../src/systems/battle/index.js";
+import { ensureCore } from "../../src/systems/core/state.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SERVER_ROOT = path.resolve(__dirname, "../..");
@@ -217,18 +218,43 @@ async function main(t) {
   let snapshot15904;
 
   await t.test("地下城 16802/16805/16807/16824 写 → 16800/16806 读一致", async () => {
+    // 提升测试角色英雄战力，使真实 simulateBattle 引擎能够稳定通关 dungeon 1010001..1010003 (17800)、stage 1001..1004 (704000) 及守卫战 1-1 (51000)
+    const { core } = ensureCore(player, config);
+    for (const h of core.heroes.list) {
+      h.l2e3vel = 120;
+      h.s2t3ar = 6;
+      h.f2c = 600000;
+      h.a2t3tr_list = [
+        { k2e3y: 2, v2a3lue: 500000 },
+        { k2e3y: 3, v2a3lue: 120000 },
+        { k2e3y: 4, v2a3lue: 40000 },
+        { k2e3y: 5, v2a3lue: 300 },
+      ];
+    }
+    core.f2c = core.heroes.list.reduce((s, h) => s + Number(h.f2c || 0), 0);
+    store.savePlayer(player);
+
     const battle1 = await call(16802, { d2u3n_id: 101, g2u3ard: 1010001, trial_list: [], is_battle_skip: 1 });
     assert.equal(battle1.response.decoded.c2o3de, 1);
     assert.equal(battle1.response.decoded.g2u3ard, 1010001);
     assert.equal(battle1.response.decoded.b2a3ttle_times, 1);
+    assert.equal(battle1.pushes.some((p) => p.id === 30001), false, "16802 with is_battle_skip=1 should not push 30001");
     assert.ok(battle1.pushes.some((p) => p.id === 16803), "16802 should push 16803 settlement");
     assert.equal(battle1.pushes.find((p) => p.id === 16803).decoded.d2u3n_id, 101);
+    assert.equal(battle1.pushes.find((p) => p.id === 16803).decoded.b2a3ttle_type, 4, "dungeon battle_type must match bc1eBzZdTp.TowerFig3h2t=4");
+
+    const battleNoSkip = await call(16802, { d2u3n_id: 101, g2u3ard: 1010002, trial_list: [], is_battle_skip: 0 });
+    assert.equal(battleNoSkip.response.decoded.c2o3de, 1);
+    const d30001 = battleNoSkip.pushes.find((p) => p.id === 30001);
+    assert.ok(d30001, "16802 non-skip should push 30001 before 16803");
+    assert.equal(d30001.decoded.b2a3ttle_type, 4);
+    assert.ok(battleNoSkip.pushes.findIndex((p) => p.id === 30001) < battleNoSkip.pushes.findIndex((p) => p.id === 16803));
 
     let read = await call(16800);
     let d101 = read.response.decoded.p2a3ss_list.find((x) => x.d2u3n_id === 101);
-    assert.equal(d101.g2u3ard, 1010001);
-    assert.equal(d101.b2a3ttle_times, 1);
-    assert.equal(d101.l2a3st_guard, 1010001);
+    assert.equal(d101.g2u3ard, 1010002);
+    assert.equal(d101.b2a3ttle_times, 2);
+    assert.equal(d101.l2a3st_guard, 1010002);
 
     const claim = await call(16805, { d2u3n_id: 101, g2u3ard: 1010001 });
     assert.equal(claim.response.decoded.c2o3de, 1);
@@ -242,24 +268,40 @@ async function main(t) {
     d101 = read.response.decoded.p2a3ss_list.find((x) => x.d2u3n_id === 101);
     assert.equal(d101.i2s3_daily, 1);
 
-    const sweep = await call(16824, { d2u3n_id: 101, g2u3ard: 1010002 });
+    const sweep = await call(16824, { d2u3n_id: 101, g2u3ard: 1010003 });
     assert.equal(sweep.response.decoded.c2o3de, 1);
     read = await call(16800);
     d101 = read.response.decoded.p2a3ss_list.find((x) => x.d2u3n_id === 101);
-    assert.equal(d101.g2u3ard, 1010002);
+    assert.equal(d101.g2u3ard, 1010003);
     assert.equal(d101.f2r3ee_mop_num, 1);
     assert.equal(d101.g2o3ld_mop_num, 0);
-    assert.equal(d101.b2a3ttle_times, 2);
+    assert.equal(d101.b2a3ttle_times, 3);
 
-    const vdo = await call(16806, { d2u3n_id: 101, g2u3ard: 1010002 });
-    assert.deepEqual(vdo.response.decoded.p2o3s_list, []);
+    const vdo = await call(16806, { d2u3n_id: 101, g2u3ard: 1010003 });
+    assert.ok(vdo.response.decoded.p2o3s_list.length >= 1, "16806 should return real recorded dungeon reports");
+    const recReport = vdo.response.decoded.p2o3s_list[0];
+    assert.equal(recReport.d2u3n_id, 101);
+    assert.ok(vdo.response.decoded.p2o3s_list.some((r) => r.g2u3ard === 1010002));
+    assert.ok(vdo.response.decoded.p2o3s_list.some((r) => r.g2u3ard === 1010001));
+    assert.ok(recReport.g2u3ard === 1010001 || recReport.g2u3ard === 1010002);
+    assert.ok(recReport.h2e3ro_list.length >= 1);
+    assert.ok(recReport.c2a3mp_fc > 0);
+    assert.notEqual(recReport.r2e3play_id, "0~0");
   });
 
   await t.test("深境试炼 16851/16853/16854/16855 写 → 16850 读一致", async () => {
     for (let i = 0; i < 4; i++) {
       const r = await call(16851, { d2u3n_id: 101 });
       assert.equal(r.response.decoded.c2o3de, 1);
-      assert.ok(r.pushes.some((p) => p.id === 16852), "16851 should push 16852");
+      const r30001 = r.pushes.find((p) => p.id === 30001);
+      assert.ok(r30001, "16851 should push 30001 before 16852");
+      assert.equal(r30001.decoded.b2a3ttle_type, 22, "realm battle_type must match bc1eBzZdTp.RealmTow3e2r=22");
+      assert.equal(r30001.decoded.r2e3sult, 1, "30001 win must match 16852.r2e3sult=1");
+      assert.ok(r.pushes.findIndex((p) => p.id === 30001) < r.pushes.findIndex((p) => p.id === 16852));
+      const r16852 = r.pushes.find((p) => p.id === 16852);
+      assert.ok(r16852, "16851 should push 16852");
+      assert.equal(r16852.decoded.l2i3st.length, 1, "16852 should carry battle report entry");
+      assert.equal(r16852.decoded.l2i3st[0].b2a3ttle_type, 22);
     }
     let read = await call(16850);
     let t101 = read.response.decoded.l2i3st.find((x) => x.d2u3n_id === 101);
@@ -292,9 +334,13 @@ async function main(t) {
       assert.equal(r.response.decoded.c2o3de, 1);
       assert.equal(r.response.decoded.g2u3ard, guard);
       assert.equal(r.response.decoded.a2d3d_star, 3);
+      assert.ok(r.pushes.some((p) => p.id === 30001), "15901 should push 30001 before 15902");
+      assert.equal(r.pushes.find((p) => p.id === 30001).decoded.b2a3ttle_type, 14, "stage battle_type must match bc1eBzZdTp.Gc3l2d=14");
+      assert.ok(r.pushes.findIndex((p) => p.id === 30001) < r.pushes.findIndex((p) => p.id === 15902));
       assert.ok(r.pushes.some((p) => p.id === 15902), "15901 should push 15902");
       const settle = r.pushes.find((p) => p.id === 15902);
       assert.equal(settle.decoded.r2e3sult, 1);
+      assert.equal(settle.decoded.b2a3ttle_type, 14);
     }
     let read = await call(15900);
     assert.equal(read.response.decoded.g2u3ard, 1005);
@@ -307,9 +353,15 @@ async function main(t) {
     read = await call(15900);
     assert.deepEqual(read.response.decoded.r2e3ward, [{ i2d: 1 }]);
 
-    const champs = await call(15904, { g2u3ard: 1005 });
-    assert.equal(champs.response.decoded.g2u3ard, 1005);
-    assert.deepEqual(champs.response.decoded.p2o3s_list, []);
+    const champsUncleared = await call(15904, { g2u3ard: 1005 });
+    assert.equal(champsUncleared.response.decoded.g2u3ard, 1005);
+    assert.deepEqual(champsUncleared.response.decoded.p2o3s_list, []);
+    const champs = await call(15904, { g2u3ard: 1004 });
+    assert.equal(champs.response.decoded.g2u3ard, 1004);
+    assert.equal(champs.response.decoded.p2o3s_list.length, 1);
+    assert.ok(champs.response.decoded.p2o3s_list[0].h2e3ro_list.length >= 1);
+    assert.ok(champs.response.decoded.p2o3s_list[0].c2a3mp_fc > 0);
+    assert.notEqual(champs.response.decoded.p2o3s_list[0].r2e3play_id, "0~0");
 
     const daily = await call(15905);
     assert.equal(daily.response.decoded.c2o3de, 1);
@@ -323,6 +375,7 @@ async function main(t) {
     assert.equal(read.response.decoded.p2o3int, 1000);
     assert.equal(read.response.decoded.r2a3nk, 100);
     assert.equal(read.response.decoded.e2n3emy_list.length, 5);
+    assert.ok(read.response.decoded.e2n3emy_list.every((e) => e.o2f3ficer >= 1), "arena mirror bots must have o2f3ficer>=1");
     const beforeEnemyIds = read.response.decoded.e2n3emy_list.map((e) => e.i2d);
 
     const fight = await call(21601, { i2n3dex: 0 });
@@ -354,25 +407,104 @@ async function main(t) {
     assert.equal(read.response.decoded.i2s3_skip, 1);
   });
 
-  await t.test("Boss 23661 写 → 23660/23690 读一致", async () => {
+  await t.test("Boss 23661 写 → 23660/23690 读一致（真实模拟伤害）", async () => {
     let read = await call(23660, { act_id: 10011250 });
     assert.equal(read.response.decoded.act_id, 10011250);
     assert.equal(read.response.decoded.boss_list.length, 1);
     assert.equal(read.response.decoded.today_acc_hurt, "0~0");
     assert.ok(read.response.decoded.reward.length > 0);
 
+    const parseI64 = (v) => {
+      const [hi, lo] = String(v || "0~0").split("~").map(Number);
+      return hi * 4294967296 + (lo >>> 0);
+    };
+
     const attack = await call(23661, { act_id: 10011250, boss_id: read.response.decoded.boss_list[0].boss_id, aid_list: [] });
     assert.equal(attack.response.decoded.code, 1);
-    assert.equal(attack.response.decoded.hurt, "0~1100");
+    const hurt1 = parseI64(attack.response.decoded.hurt);
+    assert.ok(hurt1 > 0, `Boss 23661 should deal positive simulated damage, got ${hurt1}`);
+    assert.notEqual(hurt1, 1100, "Boss 23661 should use simulateBattle rather than legacy 1100 formula");
 
     read = await call(23660, { act_id: 10011250 });
-    assert.equal(read.response.decoded.today_acc_hurt, "0~1100");
+    assert.equal(read.response.decoded.today_acc_hurt, attack.response.decoded.hurt);
     assert.equal(read.response.decoded.wave, 1);
     assert.equal(read.response.decoded.reward.find((r) => r.id === 1).state, 1);
 
     const logRead = await call(23690, { act_id: 10011250 });
     assert.equal(logRead.response.decoded.self_log.length, 1);
-    assert.equal(logRead.response.decoded.self_log[0].val, 1100);
+    assert.equal(logRead.response.decoded.self_log[0].val, Math.min(32767, hurt1));
+
+    const attack2 = await call(23661, { act_id: 10011250, boss_id: read.response.decoded.boss_list[0].boss_id, aid_list: [{ aid_hero_id: 1, aid_pos: 1 }] });
+    assert.equal(attack2.response.decoded.code, 1);
+    const hurt2 = parseI64(attack2.response.decoded.hurt);
+    assert.ok(hurt2 > hurt1, `2nd boss attack should accumulate damage (${hurt2} > ${hurt1})`);
+    const logRead2 = await call(23690, { act_id: 10011250 });
+    assert.equal(logRead2.response.decoded.self_log.length, 2);
+  });
+
+  await t.test("全服多玩家战报：16806 与 15904 共享 __xk_world_system__.xkWorldDb 且每关上限 10 条（低战力优先）", async () => {
+    const p2 = store.createPlayer("battle-test-uid-2", { name: "低战测试", sex: 2 });
+    const { core: c2 } = ensureCore(p2, config);
+    for (const h of c2.heroes.list) {
+      h.l2e3vel = 100;
+      h.s2t3ar = 5;
+      h.f2c = 450000;
+      h.a2t3tr_list = [
+        { k2e3y: 2, v2a3lue: 400000 },
+        { k2e3y: 3, v2a3lue: 95000 },
+        { k2e3y: 4, v2a3lue: 30000 },
+        { k2e3y: 5, v2a3lue: 280 },
+      ];
+    }
+    c2.f2c = c2.heroes.list.reduce((s, h) => s + Number(h.f2c || 0), 0);
+    store.savePlayer(p2);
+
+    const prevSession = session;
+    session = makeSession(p2);
+    const dRes = await call(16802, { d2u3n_id: 101, g2u3ard: 1010001, trial_list: [], is_battle_skip: 1 });
+    assert.equal(dRes.response.decoded.c2o3de, 1);
+    const sRes = await call(15901, { g2u3ard: 1001, trial_list: [], aid_list: [] });
+    assert.equal(sRes.response.decoded.c2o3de, 1);
+
+    // 切回玩家 1 读取，应看到两人的全服战报且低战力排在最前
+    session = prevSession;
+    const dWorld = await call(16806, { d2u3n_id: 101, g2u3ard: 1010001 });
+    assert.equal(dWorld.response.decoded.p2o3s_list.length, 2);
+    assert.equal(dWorld.response.decoded.p2o3s_list[0].p2l3ayer_name, "低战测试");
+    assert.ok(dWorld.response.decoded.p2o3s_list[0].c2a3mp_fc < dWorld.response.decoded.p2o3s_list[1].c2a3mp_fc);
+
+    const sWorld = await call(15904, { g2u3ard: 1001 });
+    assert.equal(sWorld.response.decoded.p2o3s_list.length, 2);
+    assert.equal(sWorld.response.decoded.p2o3s_list[0].p2l3ayer_name, "低战测试");
+    assert.ok(sWorld.response.decoded.p2o3s_list[0].c2a3mp_fc < sWorld.response.decoded.p2o3s_list[1].c2a3mp_fc);
+
+    // 再写入 10 个不同玩家通关 101_1010001，验证每关上限严格为 10 条
+    for (let i = 0; i < 10; i++) {
+      const uid = `battle-cap-uid-${i}`;
+      const px = store.createPlayer(uid, { name: `上限玩家${i}`, sex: 1 });
+      const { core: cx } = ensureCore(px, config);
+      for (const h of cx.heroes.list) {
+        h.l2e3vel = 110;
+        h.s2t3ar = 5;
+        h.f2c = 500000 + i * 1000;
+        h.a2t3tr_list = [
+          { k2e3y: 2, v2a3lue: 450000 },
+          { k2e3y: 3, v2a3lue: 110000 },
+          { k2e3y: 4, v2a3lue: 35000 },
+          { k2e3y: 5, v2a3lue: 290 },
+        ];
+      }
+      store.savePlayer(px);
+      session = makeSession(px);
+      await call(16802, { d2u3n_id: 101, g2u3ard: 1010001, trial_list: [], is_battle_skip: 1 });
+    }
+    session = prevSession;
+    const dCapped = await call(16806, { d2u3n_id: 101, g2u3ard: 1010001 });
+    assert.equal(dCapped.response.decoded.p2o3s_list.length, 10, "16806 should cap per guard at 10 clears");
+    assert.equal(dCapped.response.decoded.p2o3s_list[0].p2l3ayer_name, "低战测试");
+    const worldAcc = store.getAccount("__xk_world_system__");
+    assert.ok(worldAcc && worldAcc.xkWorldDb && worldAcc.xkWorldDb.dungeonReports["101_1010001"].length === 10);
+    assert.ok(worldAcc.xkWorldDb.stageReports["1001"].length === 2);
   });
 
   await t.test("守卫战 16902/16904/16906/16905 写 → 16900 读一致", async () => {
@@ -402,6 +534,9 @@ async function main(t) {
     const wave = await call(16905, { g2u3ard: 1, w2a3ve: 1 });
     assert.equal(wave.response.decoded.c2o3de, 1);
     assert.equal(wave.response.decoded.w2a3ve, 2);
+    assert.ok(wave.pushes.some((p) => p.id === 30001), "16905 should push 30001 before 16903");
+    assert.equal(wave.pushes.find((p) => p.id === 30001).decoded.b2a3ttle_type, 7, "expedition battle_type must match bc1eBzZdTp.Guard3J2z=7");
+    assert.ok(wave.pushes.findIndex((p) => p.id === 30001) < wave.pushes.findIndex((p) => p.id === 16903));
     assert.ok(wave.pushes.some((p) => p.id === 16903), "16905 should push 16903");
     read = await call(16900);
     assert.equal(read.response.decoded.w2a3ve, 2);

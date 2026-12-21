@@ -84,15 +84,35 @@ test("systems/mainline: 主线冒险状态/战斗结算/章节/分支/挂机", a
     let refreshed = false;
     for (const guardId of [101001, 101002, 101003, 101004, 101005]) {
       const r = await call(16001, { g2u3ard_id: guardId });
-      assert.equal(r.all[0].id, 16001, "16001 回应应先于 16002 结算推送");
+      assert.equal(r.all[0].id, 16001, "16001 回应应先于 30001/16002 推送");
       assert.equal(r.decoded.c2o3de, 1);
       assert.equal(r.decoded.g2u3ard_id, guardId);
+      const warPush = r.pushes.find((m) => m.id === 30001);
+      assert.ok(warPush, `16001 guard ${guardId} 应主动推送 30001 启动战斗动画`);
+      assert.equal(warPush.decoded.b2a3ttle_type, 1);
+      assert.equal(warPush.decoded.m2a3pid, 101);
+      assert.equal(warPush.decoded.p2l3ayers.length, 2);
+      assert.ok(warPush.decoded.r2d3infos.length >= 1);
+      assert.ok(warPush.decoded.p2l3ayers.every((pl) => pl.h2e3ros.length >= 1 && pl.h2e3ros.every((h) => h.m2t3ype === 1)));
+      assert.ok(r.pushes.findIndex((m) => m.id === 30001) < r.pushes.findIndex((m) => m.id === 16002), "30001 应先于 16002 结算排队");
       const push = r.pushes.find((m) => m.id === 16002);
       assert.ok(push, `16001 guard ${guardId} 应主动推送 16002`);
       assert.equal(push.decoded.g2u3ard, guardId);
       assert.equal(push.decoded.r2e3sult, 1);
       assert.ok(push.decoded.r2e3ward.length > 0, "16002 应携带 guard 奖励");
       assert.ok(push.decoded.l2e3v >= push.decoded.old_l2e3v);
+      const infoIdx = r.pushes.findIndex((m) => m.id === 11101);
+      assert.ok(infoIdx >= 0, `16001 guard ${guardId} 应推送 11101 同步等级与经验`);
+      assert.equal(r.pushes[infoIdx].decoded.l2e3v, push.decoded.l2e3v);
+      assert.ok(r.pushes.findIndex((m) => m.id === 16002) < infoIdx, "11101 应在 16002 后推送");
+      const lvIdx = r.pushes.findIndex((m) => m.id === 11112);
+      if (push.decoded.l2e3v > push.decoded.old_l2e3v) {
+        assert.ok(lvIdx >= 0, `16001 guard ${guardId} 升级时应推送 11112`);
+        assert.equal(r.pushes[lvIdx].decoded.l2e3v, push.decoded.l2e3v);
+        assert.ok(infoIdx < lvIdx, "11112 应在 11101 后推送");
+      } else {
+        assert.equal(lvIdx, -1, `16001 guard ${guardId} 未升级时不应推送 11112`);
+      }
       assert.ok(push.decoded.r2e3play_id);
       assert.equal(player.state.battle.mainline.guard, guardId);
       assert.equal((await call(16000)).decoded.g2u3ard_id, guardId);
@@ -109,6 +129,7 @@ test("systems/mainline: 主线冒险状态/战斗结算/章节/分支/挂机", a
     const first = await call(16003, { g2u3ard_id: 101002 });
     assert.equal(first.decoded.c2o3de, 1);
     assert.equal(first.decoded.g2u3ard_id, 101002);
+    assert.ok(first.pushes.some((m) => m.id === 11101), "16003 领奖应推送 11101 同步状态");
     const again = await call(16003, { g2u3ard_id: 101002 });
     assert.equal(again.decoded.c2o3de, 0);
     const view1 = await call(16000);
@@ -183,6 +204,7 @@ test("systems/mainline: 主线冒险状态/战斗结算/章节/分支/挂机", a
 
     const claim = await call(16401);
     assert.equal(claim.decoded.c2o3de, 1);
+    assert.ok(claim.pushes.some((m) => m.id === 11101), "16401 领取挂机收益应推送 11101");
     assert.ok(claim.decoded.g2o3ods.length > 0);
     assert.ok(claim.decoded.get_time > 0);
     const claimAgain = await call(16401);
@@ -190,9 +212,48 @@ test("systems/mainline: 主线冒险状态/战斗结算/章节/分支/挂机", a
 
     const quick = await call(16402);
     assert.equal(quick.decoded.c2o3de, 1);
-    assert.ok(quick.decoded.g2o3ods.length > 0);
+    assert.ok(quick.pushes.some((m) => m.id === 11101), "16402 快速挂机应推送 11101");
     assert.equal(quick.decoded.f2a3st_count, 1);
     assert.equal(quick.decoded.c2o3st_count.length, 3);
+    assert.equal(quick.decoded.c2o3st_count.find((x) => x.t2y3pe === 1).c2o3unt, 1);
+    assert.equal(quick.decoded.c2o3st_count.find((x) => x.t2y3pe === 2).c2o3unt, 0);
+    assert.equal(quick.decoded.c2o3st_count.find((x) => x.t2y3pe === 3).c2o3unt, 0);
+  });
+
+  await t.test("16402 付费快速挂机：前 3 次免费不扣钻，后续按 h4a5ng_up_cfg[3] 扣除 50/100/200 g2o3ld", async () => {
+    const startGold = 320;
+    player.state.core.currency.g2o3ld = startGold;
+    // 当前已免费使用 1 次，再免费使用 2 次，不扣星钻
+    for (let expectedFree = 2; expectedFree <= 3; expectedFree++) {
+      const r = await call(16402);
+      assert.equal(r.decoded.c2o3de, 1);
+      assert.equal(r.decoded.c2o3st_count.find((x) => x.t2y3pe === 1).c2o3unt, expectedFree);
+      assert.equal(player.state.core.currency.g2o3ld, startGold, "免费次数不应扣星钻");
+    }
+    // 付费第 1 次扣 50（剩 270）
+    const p1 = await call(16402);
+    assert.equal(p1.decoded.c2o3de, 1);
+    assert.equal(p1.decoded.c2o3st_count.find((x) => x.t2y3pe === 2).c2o3unt, 1);
+    assert.equal(player.state.core.currency.g2o3ld, 270);
+    // 付费第 2 次扣 100（剩 170）
+    const p2 = await call(16402);
+    assert.equal(p2.decoded.c2o3de, 1);
+    assert.equal(p2.decoded.c2o3st_count.find((x) => x.t2y3pe === 2).c2o3unt, 2);
+    assert.equal(player.state.core.currency.g2o3ld, 170);
+    // 付费第 3 次需要 200，不足时失败且不扣钻、不加次数
+    const p3Fail = await call(16402);
+    assert.equal(p3Fail.decoded.c2o3de, 0);
+    assert.equal(player.state.core.currency.g2o3ld, 170);
+    assert.equal(player.state.battle.mainline.hangUp.paidUsed, 2);
+    // 补足星钻后付费第 3 次成功扣 200（剩 0）
+    player.state.core.currency.g2o3ld = 200;
+    const p3 = await call(16402);
+    assert.equal(p3.decoded.c2o3de, 1);
+    assert.equal(p3.decoded.c2o3st_count.find((x) => x.t2y3pe === 2).c2o3unt, 3);
+    assert.equal(player.state.core.currency.g2o3ld, 0);
+    // 次数用尽后拒绝
+    const p4 = await call(16402);
+    assert.equal(p4.decoded.c2o3de, 0);
   });
 
   await t.test("分支配置存在时 16020/16021/16022 可读写（独立 fake 配置验证实现）", async () => {
@@ -255,7 +316,9 @@ test("systems/mainline: 主线冒险状态/战斗结算/章节/分支/挂机", a
     assert.equal(st.chapter, 1);
     assert.deepEqual([...st.rewarded].sort(), [101002, 101003, 101005]);
     assert.ok(st.hangUp.gainTime > 0);
-    assert.equal(st.hangUp.fastCount, 1);
+    assert.equal(st.hangUp.fastCount, 6);
+    assert.equal(st.hangUp.freeUsed, 3);
+    assert.equal(st.hangUp.paidUsed, 3);
   });
 
   assertNoHandlerErrors();

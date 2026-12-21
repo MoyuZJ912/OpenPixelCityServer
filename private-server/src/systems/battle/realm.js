@@ -5,14 +5,33 @@
 import {
   i8,
   i16,
+  i64,
   num,
   configIndex,
   ensureRealm,
   persist,
   nextGuardId,
 } from "./common.js";
+import { simulateBattle, build30001Packet, normalizeMonsterBaseId } from "./engine.js";
+import { recordProgressionEvent } from "../progression.js";
 
 const PATH = "systems/battle/realm.js";
+const REALM_BATTLE_TYPE = 22; // bc1eBzZdTp.RealmTow3e2r
+
+function realmGuardInfo(config, type, guard) {
+  try {
+    const tbl = config && typeof config.get === "function" ? config.get("r4e5alm_tower_cfg") : null;
+    const row = tbl && tbl["2"] && tbl["2"][String(type)] && tbl["2"][String(type)][String(guard)];
+    if (row) {
+      return {
+        fc: Math.max(100, num(row.f2c, 1000)),
+        monId: normalizeMonsterBaseId(config, num(row.m2o3del_id, 0)),
+        name: String(row.n2a3me || `深境试炼${guard}`),
+      };
+    }
+  } catch { /* ignore */ }
+  return { fc: 1000, monId: 0, name: `深境试炼${guard}` };
+}
 
 function realmNextGuard(idx, type, current) {
   const ids = idx.realm.byType.get(type) || [];
@@ -20,17 +39,28 @@ function realmNextGuard(idx, type, current) {
   return nextGuardId(idx.realm.guards, ids, current);
 }
 
-function pushRealmSettle(ctx, type, guard) {
+function pushRealmSettle(ctx, type, guard, sim) {
   const idx = configIndex(ctx.config);
   const rec = idx.realm.guards.get(guard);
   const reward = rec && Array.isArray(rec.reward) ? rec.reward : [];
-  ctx.send(16852, {
-    d2u3n_id: i16(type),
-    g2u3ard: num(guard),
-    r2e3sult: 1,
-    r2e3ward: reward,
-    l2i3st: [],
-  });
+  if (typeof ctx.send === "function") {
+    ctx.send(30001, build30001Packet(sim, { battleType: REALM_BATTLE_TYPE, win: true }));
+    ctx.send(16852, {
+      d2u3n_id: i16(type),
+      g2u3ard: num(guard),
+      r2e3sult: 1,
+      r2e3ward: reward,
+      l2i3st: [{
+        r2e3play_id: i64(sim.playId),
+        b2a3ttle_type: REALM_BATTLE_TYPE,
+        r2e3sult1: 1,
+        r2o3und_end: sim.roundEnd,
+        r2o3und_max: sim.roundMax,
+        o2b3jects: sim.o2b3jects,
+        p2_3stat: sim.p2_3stat,
+      }],
+    });
+  }
 }
 
 export default {
@@ -70,10 +100,25 @@ export default {
       const st = r.types[String(type)];
       const next = realmNextGuard(idx, type, st.guard);
       // 已全部通关时允许重复挑战最后一关。
-      st.guard = next || st.guard || ids[ids.length - 1];
+      const targetGuard = next || st.guard || ids[ids.length - 1];
+      st.guard = targetGuard;
       r.battleTimes = Math.min(32767, num(r.battleTimes) + 1);
-      pushRealmSettle(ctx, type, st.guard);
+      const info = realmGuardInfo(ctx.config, type, targetGuard);
+      const playId = (num(ctx.player?.id, 1) * 100067 + (num(ctx.serverNow, Math.floor(Date.now() / 1000)) % 1000003) + num(r.battleTimes, 0)) % 4294967296;
+      const sim = simulateBattle({
+        player: ctx.player,
+        config: ctx.config,
+        enemyFc: info.fc,
+        monId: info.monId || undefined,
+        enemyName: info.name,
+        playId,
+        battleType: REALM_BATTLE_TYPE,
+      });
+      pushRealmSettle(ctx, type, targetGuard, sim);
       persist(ctx);
+      try {
+        recordProgressionEvent(ctx, 103, 1); // main_task 507: 5-7 挑战深境试炼
+      } catch { /* progression side effect must not break realm challenge */ }
       return {
         c2o3de: 1,
         m2s3g: "ok",

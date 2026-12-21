@@ -157,6 +157,39 @@ test("systems/monster: 主城怪列表/打开/Dmbl/结算完整链", async (t) =
     assert.equal(item.s2i3gn, 54);
     assert.ok(item.p2o3s_list.length > 0, "初始队伍应包含当前英雄");
     assert.equal(item.p2o3s_list[0].p2o3s, 1);
+    assert.ok(item.e2n3emy_hero_list.length > 0, "12016 应返回敌方预览阵容");
+    assert.ok(item.e2n3emy_name.length > 0, "12016 应返回敌方名称");
+    assert.notEqual(item.e2n3emy_fc, "0~0", "12016 应返回非零敌方战力");
+    const heroCfg11 = config.get("h4e5ro_cfg")?.["11"] || {};
+    for (const eh of item.e2n3emy_hero_list) {
+      assert.equal(eh.b2a3se_id, 900130, "arch monster 6 mid=900130001 应归一化为 h4e5ro_cfg base_id=900130");
+      assert.ok(heroCfg11[String(eh.b2a3se_id * 10 + 1)]?.m2d3id, "敌方预览模型必须在 h4e5ro_cfg[11] 中存在");
+      assert.ok(eh.p2o3s >= 1 && eh.p2o3s <= 6);
+    }
+
+    // 校验主线(1/1)、切磋(2/2)、竞技场(3/4)、地下城(5/3)、征战(26/15)、守卫(34/18)、守卫战(8/5)、深境试炼(36/21) 预览阵容
+    const modes = await call(12016, {
+      t2y3pe_list: [
+        { t2y3pe: 1, s2i3gn: 1, p2a3ram: '{"id":101001}' },
+        { t2y3pe: 2, s2i3gn: 2, p2a3ram: '{}' },
+        { t2y3pe: 3, s2i3gn: 4, p2a3ram: '{"index":0}' },
+        { t2y3pe: 5, s2i3gn: 3, p2a3ram: '{"id":101,"guard":1010001}' },
+        { t2y3pe: 26, s2i3gn: 15, p2a3ram: '{"guard":1001}' },
+        { t2y3pe: 34, s2i3gn: 18, p2a3ram: '{}' },
+        { t2y3pe: 8, s2i3gn: 5, p2a3ram: '{"guard":1}' },
+        { t2y3pe: 36, s2i3gn: 21, p2a3ram: '{"id":101,"guard":1010001}' },
+      ],
+    });
+    assert.equal(modes.decoded.l2i3st.length, 8);
+    for (const entry of modes.decoded.l2i3st) {
+      assert.ok(entry.e2n3emy_hero_list.length > 0, `12016 mode ${entry.t2y3pe}/${entry.s2i3gn} 应返回敌方预览`);
+      assert.ok(entry.e2n3emy_name.length > 0);
+      assert.notEqual(entry.e2n3emy_fc, "0~0");
+    }
+    const confirmGuardJz = await call(12015, {
+      l2i3st: [{ t2y3pe: 8, s2i3gn: 5, p2o3s_list: [{ p2o3s: 1, i2d: 1 }], b2e3ast_list: [], p2a3ram: '{"guard":1}' }],
+    });
+    assert.equal(confirmGuardJz.decoded.c2o3de, 1, "12015 should accept Guard3J2z (8/5)");
     noErrors();
   });
 
@@ -178,9 +211,25 @@ test("systems/monster: 主城怪列表/打开/Dmbl/结算完整链", async (t) =
     const oldLevel = Number(player.level || 1);
     const expBefore = Number(ensureCore(player, config).core.currency.e2x3p || 0);
     const kill = await call(13417, { id: 6 });
-    assert.equal(kill.all[0].id, 13417, "13417 回应应先于 13418/11101/13415 推送");
+    assert.equal(kill.all[0].id, 13417, "13417 回应应先于 30001/13418/11101/13415 推送");
     assert.equal(kill.decoded.c2o3de, 1);
     assert.equal(kill.decoded.id, 6);
+
+    const war = kill.pushes.find((m) => m.id === 30001);
+    assert.ok(war, "应推送 30001 启动回合动画");
+    assert.equal(war.decoded.b2a3ttle_type, 34);
+    assert.equal(war.decoded.r2e3sult, 1);
+    assert.equal(war.decoded.m2a3pid, 101);
+    assert.equal(war.decoded.p2l3ayers.length, 2);
+    assert.ok(war.decoded.r2d3infos.length >= 1);
+    const heroCfg11 = config.get("h4e5ro_cfg")?.["11"] || {};
+    for (const pl of war.decoded.p2l3ayers) {
+      for (const h of pl.h2e3ros) {
+        assert.equal(h.m2t3ype, 1, "zhsgd 仅渲染 m2t3ype=1 单位");
+        assert.ok(heroCfg11[String(h.b2a3seid * 10 + 1)]?.m2d3id, `30001 单位 ${h.b2a3seid} 必须在 h4e5ro_cfg[11] 中存在`);
+      }
+    }
+    assert.ok(kill.pushes.findIndex((m) => m.id === 30001) < kill.pushes.findIndex((m) => m.id === 13418), "30001 应先于 13418 推送");
 
     const result = kill.pushes.find((m) => m.id === 13418);
     assert.ok(result, "应推送 13418 战斗结果");
@@ -188,10 +237,23 @@ test("systems/monster: 主城怪列表/打开/Dmbl/结算完整链", async (t) =
     assert.equal(result.decoded.r2e3sult, 1);
     assert.equal(result.decoded.b2a3ttle_type, 34);
     assert.ok(result.decoded.r2e3ward.length > 0, "13418 应带奖励");
-    assert.ok(result.decoded.r2e3play_id);
+    assert.ok(result.decoded.r2e3play_id && result.decoded.r2e3play_id !== "0~0");
+    assert.ok(result.decoded.r2o3und_end >= 1);
+    assert.ok(result.decoded.r2o3und_max >= 1);
+    assert.ok(Array.isArray(result.decoded.o2b3jects) && result.decoded.o2b3jects.length === 2, "13418 应带真实双方单位");
+    assert.ok(Array.isArray(result.decoded.p2_3stat) && result.decoded.p2_3stat.length > 0, "13418 应带真实战斗统计");
     assert.equal(result.decoded.old_l2e3v, oldLevel);
     assert.ok(result.decoded.l2e3v >= oldLevel);
     assert.ok(kill.pushes.some((m) => m.id === 11101), "应推送 11101 刷新角色");
+    const lvIdx = kill.pushes.findIndex((m) => m.id === 11112);
+    if (result.decoded.l2e3v > oldLevel) {
+      assert.ok(lvIdx >= 0, "升级时 13417 应推送 11112 触发客户端 zjsj 升级弹窗");
+      assert.equal(kill.pushes[lvIdx].decoded.l2e3v, result.decoded.l2e3v);
+      assert.ok(kill.pushes.findIndex((m) => m.id === 30001) < lvIdx, "11112 应在 30001 后推送以便战后排队弹窗");
+      assert.ok(kill.pushes.findIndex((m) => m.id === 11101) < lvIdx, "11112 应在 11101 后推送");
+    } else {
+      assert.equal(lvIdx, -1, "未升级时不应误推 11112");
+    }
     assert.ok(kill.pushes.some((m) => m.id === 13415 && m.decoded.sign === 3), "应推送 13415 sign=3 移除怪");
     assert.equal(player.state.battle.archMonsters.killed["6"], 1);
     assert.equal(ensureCore(player, config).core.heroes.list.length, heroesBefore);
@@ -203,6 +265,24 @@ test("systems/monster: 主城怪列表/打开/Dmbl/结算完整链", async (t) =
     assert.deepEqual(killed.decoded.list, [{ id: 21 }, { id: 6 }]);
     const again = await call(13417, { id: 6 });
     assert.equal(again.decoded.c2o3de, 0);
+    noErrors();
+  });
+
+  await t.test("13417 升级时必推 11112(l2e3v) 且位于 30001/11101 之后", async () => {
+    const expRow = config.get("e4x5p_cfg")?.["1"]?.[String(player.level)] || {};
+    const need = Number(expRow.e2x3p || 100);
+    const core = ensureCore(player, config).core;
+    core.currency.e2x3p = Math.max(0, need - 1);
+    const prevLv = Number(player.level || 1);
+    const kill = await call(13417, { id: 7 });
+    assert.equal(kill.decoded.c2o3de, 1);
+    const result = kill.pushes.find((m) => m.id === 13418);
+    assert.ok(result && result.decoded.l2e3v > prevLv, "monster 7 应触发升级");
+    const lvIdx = kill.pushes.findIndex((m) => m.id === 11112);
+    assert.ok(lvIdx >= 0, "升级必须推送 11112");
+    assert.equal(kill.pushes[lvIdx].decoded.l2e3v, result.decoded.l2e3v);
+    assert.ok(kill.pushes.findIndex((m) => m.id === 30001) < lvIdx, "30001 先于 11112");
+    assert.ok(kill.pushes.findIndex((m) => m.id === 11101) < lvIdx, "11101 先于 11112");
     noErrors();
   });
 

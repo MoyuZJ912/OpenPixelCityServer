@@ -10,7 +10,6 @@ import { loadProtocol, encodeFields, decodeFields } from "../../src/codec/index.
 import { createStore } from "../../src/storage/index.js";
 import { createDispatcher } from "../../src/systems/dispatch.js";
 import { loadConfigs } from "../../src/config/index.js";
-import { registerAll } from "../../src/systems/index.js";
 import core from "../../src/systems/core/index.js";
 import battle from "../../src/systems/battle/index.js";
 import social from "../../src/systems/social/index.js";
@@ -271,9 +270,36 @@ test("systems/misc-ext: 全量82个handler往返、零冲突、核心业务流�
     const viewOther = await call(11106, { p2l3ayer_id: p2.id, t2y3pe: 2 });
     assert.equal(viewOther.res.n2a3me, p2.name);
 
+    p1.state.heroExt = {
+      lordEquips: { slots: { "1": { p2o3s: 1, i2d: 10, b2a3se_id: 33200101, e2x3attr: [], p2o3s_level: 5, f2i3re_big_level: 1, f2i3re_small_level: 2 } }, locked: {} },
+      equipComb: { lev: 3, starValue: 5, locked: {} },
+      jx: { step: 1, lev: 2, runes: { "1": { i2d: 1, s2t3ar: 2 } }, colors: { "1": 3 } },
+      starMap: { maps: { "1": { "101": 1, "111": 1 } } },
+      codex: { "202020": { b2a3se_id: 202020, i2s3_award: 4, m2a3x_star: 4 } },
+      fashions: { "105010": { "10501011": 1 } },
+      henshin: { trammels: { "1": 2 }, julingLvl: 3, julingExp: 0, julingAccExp: 50, acts: [101], henshinLvl: 2 },
+    };
+    p1.state.growthExt = {
+      beast: { beasts: { "4001": { b2e3ast_id: 4001, p2o3s: 1, s2t3ar: 2, l2e3v: 3, s2t3ar_stage: 1, a2w3ake: 0, seal_list: [] } }, related: { "1": 1 } },
+      gear: { gears: { "401": { i2d: 401, s2t3ar: 1, l2e3v: 2, e2q3m_list: [], h2e3ro_list: [], stone_list: [] } }, activeTj: { "1": 1 } },
+      girl: { girls: { "603010": { i2d: 603010, s2t3ar: 1, l2e3v: 2, p2o3s: 1 } }, tujian: [1] },
+      collection: { items: { "400101": { i2d: 400101, s2t3ar: 1 } }, trammels: { "4001": { i2d: 4001, s2t3ar: 1 } } },
+      dragonSoul: { is_wake: 1, wake_level: 2, master_stage: 1, master_level: 10, bless_stage: 1, bless_level: 5 },
+    };
     const pwr = await call(11120, { p2l3ayer_id: p1.id });
     assert.equal(pwr.res.l2i3st.length, 1);
-    assert.ok(pwr.res.l2i3st[0].h2e3ro_list.length >= 1);
+    const pb = pwr.res.l2i3st[0];
+    assert.ok(pb.h2e3ro_list.length >= 1);
+    assert.ok(fromInt64(pb.e2q3uip_fc) > 0, "equip fc should be aggregated");
+    assert.ok(fromInt64(pb.j2x3_fc) > 0, "jx fc should be aggregated");
+    assert.ok(fromInt64(pb.b2e3ast_fc) > 0, "beast fc should be aggregated");
+    assert.ok(fromInt64(pb.s2t3ar_fc) > 0, "starMap fc should be aggregated");
+    assert.ok(fromInt64(pb.e2m3aki_fc) > 0, "emaki fc should be aggregated");
+    assert.ok(fromInt64(pb.m2a3trix_fc) > 0, "collection matrix fc should be aggregated");
+    assert.ok(fromInt64(pb.g2e3ar_fc) > 0, "gear fc should be aggregated");
+    assert.ok(fromInt64(pb.l2o3ver_fc) > 0, "lover fc should be aggregated");
+    assert.ok(fromInt64(pb.h2e3nshin_fc) > 0, "henshin fc should be aggregated");
+    assert.ok(fromInt64(pb.f2c) > fromInt64(pb.h2e3ro_fc), "total fc should exceed hero fc");
 
     assert.equal((await call(11115, { c2h3arge_id: 100001 })).res.c2o3de, 1);
     assert.equal((await call(11115, { c2h3arge_id: 999999999 })).res.c2o3de, 0);
@@ -411,11 +437,12 @@ test("systems/misc-ext: 全量82个handler往返、零冲突、核心业务流�
   });
 
   await t.test("战斗控制与好友切磋回放 30003..30040", async () => {
-    assert.equal((await call(30003, { b2a3ttle_type: 1, r2o3und_start: 1, r2o3und_end: 5 })).res.s2k3ip, 1);
+    assert.equal((await call(30003, { b2a3ttle_type: 1, r2o3und_start: 1, r2o3und_end: 5 })).res.s2k3ip, 0);
     assert.equal((await call(30004, { b2a3ttle_type: 1, r2o3und: 2 })).res.c2u3r_round, 2);
     assert.equal((await call(30005, { b2a3ttle_type: 1, r2o3und: 2 })).res.r2e3s, 1);
     assert.equal((await call(30006, { b2a3ttle_type: 1, r2o3und: 2 })).res.r2e3s, 1);
     assert.equal((await call(30008, { b2a3ttle_type: 1 })).res.c2o3de, 1);
+    assert.equal((await call(30003, { b2a3ttle_type: 1, r2o3und_start: 1, r2o3und_end: 5 })).res.s2k3ip, 1);
     assert.ok((await call(30009, { b2a3ttle_type: 1 })).res.u2n3its.length >= 1);
     assert.equal((await call(30010, { b2a3ttle_type: 1 })).res, null);
     assert.deepEqual((await call(30011)).res.l2i3st, []);
@@ -428,6 +455,7 @@ test("systems/misc-ext: 全量82个handler往返、零冲突、核心业务流�
     assert.equal(pk.res.c2o3de, 1);
     assert.equal(pk.res.r2e3sult, 1);
     assert.equal(pk.res.o2b3jects.length, 2);
+    assert.ok(pk.all.some((p) => p.id === 30001 && p.decoded.b2a3ttle_type === 2), "30040 should push 30001 Friend_3P2K=2");
     const replayId = pk.res.r2e3play_id;
     const rp = await call(30020, { r2e3play_id: replayId });
     assert.equal(rp.res.r2e3sult, 1);
@@ -435,6 +463,7 @@ test("systems/misc-ext: 全量82个handler往返、零冲突、核心业务流�
     const rpOpen = await call(30021, { r2e3play_id: replayId, c2l3i_code: 3 });
     assert.equal(rpOpen.res.c2o3de, 1);
     assert.equal(rpOpen.res.c2l3i_code, 3);
+    assert.ok(rpOpen.all.some((p) => p.id === 30001 && p.decoded.r2e3cord_type === 1), "30021 should push 30001 replay stream");
   });
 
   await t.test("重启持久化：重开 store 验证全部关键 miscExt 状态保留", async () => {

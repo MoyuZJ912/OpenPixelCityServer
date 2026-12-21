@@ -12,29 +12,45 @@ import {
   pickBuffs,
   persist,
 } from "./common.js";
+import { simulateBattle, build30001Packet } from "./engine.js";
 
 const PATH = "systems/battle/expedition.js";
+
+function waveRowFc(config, guard, wave) {
+  try {
+    const tbl = config && typeof config.get === "function" ? config.get("g4u5ard_jz_cfg") : null;
+    const s2 = tbl && tbl["2"];
+    if (s2) {
+      for (const row of Object.values(s2)) {
+        if (row && num(row.g2u3ard_id) === num(guard) && num(row.w2a3ve) === num(wave)) {
+          return { fc: Math.max(100, num(row.f2c, 1000)), monId: num(row.m2o3n_id, 0) };
+        }
+      }
+    }
+  } catch { /* ignore */ }
+  return { fc: Math.max(1000, guard * wave * 500), monId: 0 };
+}
 
 function buffList(ids) {
   return (Array.isArray(ids) ? ids : []).map((id) => ({ b2u3ff_id: i16(id) }));
 }
 
-function pushExpeditionSettle(ctx, st) {
-  const playId = (num(ctx.player.id) * 100029 + (num(ctx.serverNow) % 1000003)) % 4294967296;
+function pushExpeditionSettle(ctx, st, sim) {
+  ctx.send(30001, build30001Packet(sim, { battleType: sim.battleType }));
   ctx.send(16903, {
     g2u3ard: i16(st.guard),
     w2a3ve: i16(st.wave),
     r2e3refresh_buff: buffList(st.refreshBuff),
     h2e3ro_status: [],
-    r2e3sult: 1,
-    r2e3ward: [{ b2a3se_id: 1, n2u3m: 10 }],
-    r2e3play_id: i64(playId),
-    b2a3ttle_type: 0,
-    r2e3sult1: 1,
-    r2o3und_end: 1,
-    r2o3und_max: 15,
-    o2b3jects: [],
-    p2_3stat: [],
+    r2e3sult: sim.resultCode,
+    r2e3ward: sim.win ? [{ b2a3se_id: 1, n2u3m: 10 }] : [],
+    r2e3play_id: i64(sim.playId),
+    b2a3ttle_type: sim.battleType,
+    r2e3sult1: sim.resultCode,
+    r2o3und_end: sim.roundEnd,
+    r2o3und_max: sim.roundMax,
+    o2b3jects: sim.o2b3jects,
+    p2_3stat: sim.p2_3stat,
   });
 }
 
@@ -102,25 +118,39 @@ export default {
       if (guard !== num(st.guard) || wave !== num(st.wave)) {
         return { c2o3de: 0, m2s3g: "波次已变化", g2u3ard: i16(st.guard), w2a3ve: i16(st.wave) };
       }
-      // 确定性简化：本波直接胜利并推进。
-      if (wave < idx.expedition.maxWave) {
-        st.wave = wave + 1;
-      } else if (st.guard < idx.expedition.maxGuard) {
-        st.guard += 1;
-        st.wave = 1;
-        st.selectBuff = [];
-        st.refreshTick = num(st.refreshTick) + 1;
-        st.refreshBuff = pickBuffs(idx, num(st.guard) * 31 + num(st.refreshTick));
+      const waveInfo = waveRowFc(ctx.config, guard, wave);
+      const atkBonusPct = (Array.isArray(st.selectBuff) ? st.selectBuff.length : 0) * 10;
+      const playId = (num(ctx.player.id) * 100029 + (num(ctx.serverNow) % 1000003) + wave) % 4294967296;
+      const sim = simulateBattle({
+        player: ctx.player,
+        config: ctx.config,
+        enemyFc: waveInfo.fc,
+        monId: waveInfo.monId,
+        enemyName: `守卫波次${guard}-${wave}`,
+        atkBonusPct,
+        playId,
+        battleType: 7, // bc1eBzZdTp.Guard3J2z
+      });
+      if (sim.win) {
+        if (wave < idx.expedition.maxWave) {
+          st.wave = wave + 1;
+        } else if (st.guard < idx.expedition.maxGuard) {
+          st.guard += 1;
+          st.wave = 1;
+          st.selectBuff = [];
+          st.refreshTick = num(st.refreshTick) + 1;
+          st.refreshBuff = pickBuffs(idx, num(st.guard) * 31 + num(st.refreshTick));
+        }
       }
-      pushExpeditionSettle(ctx, st);
+      pushExpeditionSettle(ctx, st, sim);
       persist(ctx);
       return {
         c2o3de: 1,
-        m2s3g: "ok",
+        m2s3g: sim.win ? "ok" : "战斗失败",
         g2u3ard: i16(st.guard),
         w2a3ve: i16(st.wave),
       };
-    }, { status: "implemented", path: PATH, note: "挑战守卫战波次，写 guard/wave 并推 16903" });
+    }, { status: "implemented", path: PATH, note: "挑战守卫战波次：接入回合制战斗引擎与 buff 攻击加成，推 16903" });
 
     dispatch.register(16906, (ctx) => {
       const idx = configIndex(ctx.config);

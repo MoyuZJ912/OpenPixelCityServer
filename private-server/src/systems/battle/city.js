@@ -8,6 +8,7 @@ import { ensureCity } from "./city-data.js";
 import {
   ensureCityState,
   buildingView,
+  tables as cityTables,
   opWorkBuilding,
   savePlayer,
 } from "../core/city-logic.js";
@@ -20,8 +21,9 @@ export default {
       const { city, changed } = ensureCityState(ctx.player);
       if (changed) savePlayer(ctx);
       const now = ctx.serverNow || Math.floor(Date.now() / 1000);
+      const t = cityTables(ctx.config);
       return {
-        architectures: city ? city.buildings.map((b) => buildingView(b, now)) : [],
+        architectures: city ? city.buildings.map((b) => buildingView(b, now, t, ctx.player)) : [],
       };
     }, {
       status: "implemented",

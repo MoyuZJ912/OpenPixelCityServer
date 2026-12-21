@@ -476,7 +476,7 @@ function genArenaEnemies(player, st, idx) {
       p2o3int: i16(point),
       f2c: i64(level * 1000),
       s2h3ow: [],
-      o2f3ficer: 0,
+      o2f3ficer: 1, // o4f5ficer_cfg["1"] 最小键为 1（0 会导致 bc1fzsetzArenaInfof 读 i2c3on 崩溃）
     });
   }
   return list;
