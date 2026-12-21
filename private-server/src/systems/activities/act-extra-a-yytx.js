@@ -19,7 +19,7 @@ import {
   toInt64Str,
 } from "../ext-helpers.js";
 import { ensureCore, fromInt64, heroPower } from "../core/state.js";
-import { simulateBattle } from "../battle/engine.js";
+import { simulateBattle, build30001Packet } from "../battle/engine.js";
 
 const SYS_UID = "__xk_act_extra_a_system__";
 const DB_FIELD = "actExtraADb";
@@ -528,12 +528,13 @@ function resolveBattle(ctx, protocol, st, cfg, target, isSkip, isRevenge) {
   savePlayer(ctx);
 
   if (protocol.s1toc2.has(18208)) {
+    ctx.send(30001, build30001Packet(sim, { battleType: 53 }));
     ctx.send(18208, fillReply(protocol, 18208, {
       score: toInt64Str(st.score),
       change_score: toInt64Str(changeScore),
       reward: rewardProto,
       replay_id: toInt64Str(sim.playId),
-      battle_type: 0,
+      battle_type: 53,
       result: win ? 1 : 2,
       round_end: sim.roundEnd,
       round_max: sim.roundMax,

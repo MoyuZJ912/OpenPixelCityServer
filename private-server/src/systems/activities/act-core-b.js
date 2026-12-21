@@ -27,8 +27,9 @@ import {
   spendItems,
   safePlayerBrief,
   registerHandlers,
+  toInt64Str,
 } from "../ext-helpers.js";
-import { simulateBattle } from "../battle/engine.js";
+import { simulateBattle, build30001Packet } from "../battle/engine.js";
 
 const DEFAULT_PATH = "systems/activities/act-core-b.js";
 const SYS_UID = "__xk_activities_b_system__";
@@ -682,6 +683,25 @@ function handle23539(ctx) {
   }
   saveGlobalDb(ctx.store, acc);
   savePlayer(ctx);
+  if (typeof ctx.send === "function") {
+    ctx.send(30001, build30001Packet(sim, { battleType: 52 }));
+    ctx.send(23545, fillReply(ctx.proto, 23545, {
+      result: sim.resultCode,
+      reward: [],
+      replay_id: toInt64Str(recordId),
+      battle_type: 52,
+      round_end: clampInt(sim.roundEnd, 1, 255),
+      round_max: clampInt(sim.roundMax, 1, 255),
+      objects: sim.o2b3jects,
+      p_stat: sim.p2_3stat,
+      hurt: toInt64Str(hurt),
+      max_today_hurt: toInt64Str(st.maxTodayHurt),
+      max_history_hurt: toInt64Str(st.maxHistoryHurt),
+      act_id: actId,
+      add_score: clampInt(hurt, 0, 2147483647),
+      wave: 1,
+    }));
+  }
   return ok(ctx.proto, 23539, { hurt });
 }
 
@@ -845,6 +865,9 @@ function handle23551(ctx) {
 }
 
 function handle23552(ctx) {
+  if (ctx.data?.activity_id !== undefined && toNum(ctx.data.activity_id, 0) <= 0) {
+    return fail(ctx.proto, 23552, "invalid activity_id", { activity_id: toNum(ctx.data.activity_id, 0) });
+  }
   const { actId, st, award } = getHeroTrialState(ctx, ctx.data?.activity_id);
   if (st.claimed) return fail(ctx.proto, 23552, "already claimed", { activity_id: actId });
   st.claimed = 1;
@@ -2088,6 +2111,9 @@ function handle23611(ctx) {
 }
 
 function handle23612(ctx) {
+  if (ctx.data?.activity_id !== undefined && toNum(ctx.data.activity_id, 0) <= 0) {
+    return fail(ctx.proto, 23612, "invalid activity_id", { activity_id: toNum(ctx.data.activity_id, 0), localtions: [], use_num: 0, award: [] });
+  }
   const { actId, costItemId, nextCostNum, st } = getPyramidState(ctx, ctx.data?.activity_id);
   const available = PYRAMID_POOL.filter((p) => toNum(st.poolCounts[String(p.id)], 0) > 0);
   if (available.length === 0) {
@@ -2208,6 +2234,9 @@ function handle23622(ctx) {
 }
 
 function handle23623(ctx) {
+  if (ctx.data?.activity_id !== undefined && toNum(ctx.data.activity_id, 0) <= 0) {
+    return fail(ctx.proto, 23623, "invalid activity_id", { activity_id: toNum(ctx.data.activity_id, 0), localtions: [], use_num: 0, award: [] });
+  }
   const { actId, oneCost, oneRep, st } = getRepeatLotteryState(ctx, ctx.data?.activity_id);
   const count = toNum(ctx.data?.type, 1) >= 10 ? 10 : 1;
   const costType = toNum(ctx.data?.cost_type, 1) === 2 ? 2 : 1;

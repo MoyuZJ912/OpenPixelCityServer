@@ -221,6 +221,24 @@ export function buildBstpHandlers(protocol) {
         st.state = 1;
         st.hurt = 0;
         savePlayer(ctx);
+        if (typeof ctx.send === "function") {
+          const { bdb } = ensureBstpDb(ctx.store);
+          const { topList, myRank } = buildDailyTopList(bdb, ctx.player?.id, st.day);
+          ctx.send(18001, fillReply(protocol, 18001, {
+            gid: st.gid,
+            sign: dayNumber(ms),
+            state: st.state,
+            hurt: st.hurt,
+            daily_hurt: st.daily_hurt,
+            his_hurt: st.his_hurt,
+            top_list: topList,
+            my_rank: myRank,
+            use_info: mapToPairList(st.use_info),
+            daily_reward: st.daily_reward.map((stage) => ({ stage })),
+            buy_info: mapToPairList(st.buy_info),
+            week_sign: st.week_sign ? 1 : 0,
+          }));
+        }
         return fillReply(protocol, 18002, { code: 1, msg: "ok" });
       },
     },
@@ -400,6 +418,24 @@ export function buildBstpHandlers(protocol) {
         st.hurt = st.daily_hurt;
         upsertScore(ctx.store, ctx.player, st, ms);
         savePlayer(ctx);
+        if (typeof ctx.send === "function") {
+          const { bdb } = ensureBstpDb(ctx.store);
+          const { topList, myRank } = buildDailyTopList(bdb, ctx.player?.id, st.day);
+          ctx.send(18001, fillReply(protocol, 18001, {
+            gid: st.gid,
+            sign: dayNumber(ms),
+            state: st.state,
+            hurt: st.hurt,
+            daily_hurt: st.daily_hurt,
+            his_hurt: st.his_hurt,
+            top_list: topList,
+            my_rank: myRank,
+            use_info: mapToPairList(st.use_info),
+            daily_reward: st.daily_reward.map((stage) => ({ stage })),
+            buy_info: mapToPairList(st.buy_info),
+            week_sign: st.week_sign ? 1 : 0,
+          }));
+        }
         return fillReply(protocol, 18009, { code: 1, msg: "ok" });
       },
     },

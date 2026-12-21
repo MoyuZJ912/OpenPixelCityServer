@@ -74,9 +74,12 @@ function ensureOnlineState(player, ms) {
     dirty = true;
   } else {
     const last = asInt(st.lastTickMs, ms);
-    const delta = Math.max(0, Math.floor((ms - last) / 1000));
+    const delta = Math.min(120, Math.max(0, Math.floor((ms - last) / 1000)));
     if (delta > 0) {
       st.onlineSec = Math.min(DAY_SEC, asInt(st.onlineSec, 0) + delta);
+      st.lastTickMs = ms;
+      dirty = true;
+    } else if (ms - last > 120000 || ms < last) {
       st.lastTickMs = ms;
       dirty = true;
     }

@@ -19,7 +19,7 @@ import {
   safePlayerBrief,
 } from "../ext-helpers.js";
 import { ensureCore, bagCount, fromInt64, heroPower } from "../core/state.js";
-import { simulateBattle } from "../battle/engine.js";
+import { simulateBattle, build30001Packet } from "../battle/engine.js";
 
 const SYS_UID = "__xk_act_extra_b_system__";
 const DB_FIELD = "actExtraBDb";
@@ -425,10 +425,13 @@ function resolveDtlsBattle(ctx, protocol, target, st, acc, ddb, myRank, cfg, log
     ctx.hub.sendToPlayer(target.id, 32011, { code: 1 });
   }
 
-  // 推送 32002 结算包
+  // 推送 30001 + 32002 结算包
+  if (typeof ctx.send === "function") {
+    ctx.send(30001, build30001Packet(sim, { battleType: 35 }));
+  }
   const pushProto = protocol || ctx.proto;
   const push32002 = fillReply(pushProto, 32002, {
-    battle_type: 1,
+    battle_type: 35,
     id: target.id,
     result: win ? 1 : 0,
     atk_show: myProf.show || [],

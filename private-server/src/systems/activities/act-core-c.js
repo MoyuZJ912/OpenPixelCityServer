@@ -30,7 +30,7 @@ import {
   registerHandlers,
 } from "../ext-helpers.js";
 import { ensureCore, heroPower } from "../core/state.js";
-import { simulateBattle } from "../battle/engine.js";
+import { simulateBattle, build30001Packet } from "../battle/engine.js";
 
 const MODULE_PATH = "systems/activities/act-core-c.js";
 const SYS_UID = "__xk_activities_c_system__";
@@ -179,7 +179,7 @@ function readSocialDb(store) {
 }
 
 function playerShow(player) {
-  const s = player?.state?.core?.profile?.show || player?.state?.core?.s2h3ow;
+  const s = player?.state?.core?.profile?.shows || player?.state?.core?.profile?.show || player?.state?.core?.s2h3ow;
   if (Array.isArray(s)) {
     return s.map((e) => ({ key: toNum(e?.key ?? e?.k2e3y, 0), val: toNum(e?.val ?? e?.v2a3l, 0) }));
   }
@@ -1030,7 +1030,9 @@ function ensureDiceState(coreC, actId, today) {
   const st = coreC.dice[key];
   if (st.dayKey !== today) {
     st.dayKey = today;
+    st.dailyRolls = 0;
   }
+  if (!Number.isFinite(Number(st.dailyRolls))) st.dailyRolls = 0;
   if (!Array.isArray(st.normalDice)) st.normalDice = [];
   if (!st.claimedProgress || typeof st.claimedProgress !== "object") st.claimedProgress = {};
   st.round = Math.max(1, toNum(st.round, 1));
@@ -1155,7 +1157,7 @@ export default {
             isBoss: true,
             maxRounds: cfg.battleRound,
             playId: replayId,
-            battleType: 97, // bc1eBzTp.linkageboss
+            battleType: 58, // bc1eBzZdTp.linkageboss
             seed: brief.id * 100003 + actId + replayId,
             saveReplay: true,
           });
@@ -1194,7 +1196,7 @@ export default {
             result: sim.resultCode,
             reward: [],
             replay_id: toInt64Str(sim.playId),
-            battle_type: 97,
+            battle_type: 58,
             round_end: clampInt(sim.roundEnd, 1, 255),
             round_max: clampInt(sim.roundMax, 1, 255),
             objects: sim.o2b3jects,
@@ -1206,8 +1208,10 @@ export default {
             wave: clampInt(st.wave, 1, cfg.maxWave),
           };
           if (typeof ctx.send === "function") {
+            ctx.send(30001, build30001Packet(sim, { battleType: 58 }));
             ctx.send(23655, push23655);
           } else if (ctx.session && typeof ctx.session.send === "function") {
+            ctx.session.send(30001, fillReply(protocol, 30001, build30001Packet(sim, { battleType: 58 })));
             ctx.session.send(23655, fillReply(protocol, 23655, push23655));
           }
 
@@ -1620,7 +1624,8 @@ export default {
             st.ensureTimes -= 1;
             if (st.ensureTimes <= 0) {
               st.ensureTimes = 50;
-              grants.push({ id: DEFAULT_WISH_HERO_POOL[0], num: 50 });
+              const pityId = toNum(st.selectId, 0) > 0 ? toNum(st.selectId, 0) : DEFAULT_WISH_HERO_POOL[0];
+              grants.push({ id: pityId, num: 50 });
             } else if (Math.random() < 0.08) {
               grants.push({ id: 20300300, num: 20 });
             } else {
@@ -1921,6 +1926,9 @@ export default {
         status: "implemented",
         note: "Event calendar daily sign status",
         fn(ctx) {
+          if (ctx.data?.act_id !== undefined && toNum(ctx.data.act_id, 0) <= 0) {
+            return fillReply(protocol, 23696, failCode("活动不存在"));
+          }
           const actId = toNum(ctx.data?.act_id, DEFAULT_CALENDAR_ACT) || DEFAULT_CALENDAR_ACT;
           const coreC = getCoreC(ctx.player);
           const st = ensureCalendarState(coreC, actId, todayKey(nowMs(ctx)));
@@ -1933,6 +1941,9 @@ export default {
         status: "implemented",
         note: "Event calendar daily sign reward from yy_act_calendar_cfg[2]",
         fn(ctx) {
+          if (ctx.data?.act_id !== undefined && toNum(ctx.data.act_id, 0) <= 0) {
+            return fillReply(protocol, 23696, failCode("活动不存在"));
+          }
           const actId = toNum(ctx.data?.act_id, DEFAULT_CALENDAR_ACT) || DEFAULT_CALENDAR_ACT;
           const coreC = getCoreC(ctx.player);
           const st = ensureCalendarState(coreC, actId, todayKey(nowMs(ctx)));
@@ -2088,7 +2099,11 @@ export default {
               const cKey = `${t.giftId}:${grade}`;
               const unlocked = grade === 0 || Boolean(st.unlockedGrades[String(grade)]);
               const statue = st.claimed[cKey] ? 2 : unlocked && st.lev >= t.giftLev ? 1 : 0;
-              return { grade, gift_lev: t.giftLev, award, statue };
+              const wireAward = (Array.isArray(award) ? award : []).map((a) => ({
+                base_id: toNum(a?.base_id ?? a?.id, 0),
+                num: toNum(a?.num, 0),
+              }));
+              return { grade, gift_lev: t.giftLev, award: wireAward, statue };
             };
             return {
               gift_id: t.giftId,
@@ -2370,12 +2385,19 @@ export default {
               dice_list: pending.map((d) => ({ id: d.id, num: d.num })),
             }));
           }
+          if (toNum(st.dailyRolls, 0) >= 20) {
+            return fillReply(protocol, 32336, failCode("今日投掷次数已达上限", {
+              activity_id: actId,
+              dice_list: [],
+            }));
+          }
           const rolled = [1, 2, 3].map((id) => ({
             id,
             num: 1 + Math.floor(Math.random() * 6),
             status: 0,
           }));
           st.normalDice = rolled;
+          st.dailyRolls = toNum(st.dailyRolls, 0) + 1;
           savePlayer(ctx);
           return fillReply(protocol, 32336, okCode({
             activity_id: actId,
@@ -2512,6 +2534,8 @@ export default {
                 }),
               });
             }
+            const store = tickCtx?.store || deps?.store;
+            if (store && typeof store.savePlayer === "function") store.savePlayer(op);
           });
         },
         onWeek(tickCtx) {
@@ -2549,6 +2573,8 @@ export default {
                 day_count: clampInt(st.dayCount, 0, 127),
               });
             }
+            const store = tickCtx?.store || deps?.store;
+            if (store && typeof store.savePlayer === "function") store.savePlayer(op);
           });
         },
       });

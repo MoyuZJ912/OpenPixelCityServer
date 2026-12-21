@@ -1073,7 +1073,7 @@ function buildActivityCatalog(ctx) {
     { id: DEFAULT_ACT_IDS.actOrder, name: "英雄战令", entrance: 101, type: 9, sort: 70, redDot: asInt(st.actOrder?.[String(DEFAULT_ACT_IDS.actOrder)]?.exp, 100) >= 100 ? 1 : 0 },
     { id: DEFAULT_ACT_IDS.newSerAct, name: "开服狂欢", entrance: 101, type: 10, sort: 75, redDot: 1 },
     { id: DEFAULT_ACT_IDS.levGift, name: "等级礼包", entrance: 101, type: 11, sort: 80, redDot: 0 },
-    { id: DEFAULT_ACT_IDS.comTask, name: "活动任务", entrance: 9001, type: 12, sort: 90, redDot: 1 },
+    { id: DEFAULT_ACT_IDS.comTask + 1, name: "活动任务", entrance: 9001, type: 12, sort: 90, redDot: 1 },
     { id: DEFAULT_ACT_IDS.rcgRank, name: "充值排行", entrance: 101, type: 13, sort: 100, redDot: 0 },
     { id: DEFAULT_ACT_IDS.gaSign, name: "节日签到", entrance: 9001, type: 14, sort: 110, redDot: 1 },
     { id: DEFAULT_ACT_IDS.pubRecruit, name: "心愿招募", entrance: 101, type: 15, sort: 120, redDot: 0 },
@@ -1105,6 +1105,7 @@ function buildActivityCatalog(ctx) {
     a2r3g_json: "{}",
   }));
 }
+globalThis.__xkBuildActivityCatalog = buildActivityCatalog;
 
 // =============================================================================
 // 注册入口（65 个协议）
@@ -2228,7 +2229,7 @@ export default {
         status: "implemented",
         note: "活动送豪杰/GiveMC查询（对齐 w4e5lfare_cfg[7] 真实配置与 h4e5ro_cfg，同步 economy.recharge.purchased 与 22210 领奖态）",
         fn: async (ctx) => {
-          const actId = actIdFrom(ctx, DEFAULT_ACT_IDS.giveMc);
+          const actId = actIdFrom(ctx, DEFAULT_ACT_IDS.actGiveMc);
           const st = getState(ctx.player);
           const claimed = ensureArr(ensureObj(ensureObj(st, "actGiveMc"), String(actId), () => ({ claimed: [] })), "claimed");
           const saClaimed = Array.isArray(st.sevenAct?.claimedDays) ? st.sevenAct.claimedDays : [];
@@ -2373,6 +2374,10 @@ export default {
         status: "implemented",
         note: "一键翻格（直到道具不足或找到钥匙进入下一层）",
         fn: async (ctx) => {
+          const rawActId = ctx.data?.a2c3tivity_id;
+          if (rawActId !== undefined && asInt(rawActId, 0) <= 0) {
+            return failCode(protocol, 23488, "活动ID无效", { a2c3tivity_id: asInt(rawActId, 0), c2e3ll: 1, t2i3mes: 0, r2e3ward: [] });
+          }
           const actId = actIdFrom(ctx, DEFAULT_ACT_IDS.dig);
           const b = ensureDigBucket(ctx, actId);
           const rewards = [];

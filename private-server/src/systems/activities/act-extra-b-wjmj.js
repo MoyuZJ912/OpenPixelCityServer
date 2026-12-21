@@ -15,7 +15,7 @@ import {
   spendItems,
   safePlayerBrief,
 } from "../ext-helpers.js";
-import { simulateBattle } from "../battle/engine.js";
+import { simulateBattle, build30001Packet } from "../battle/engine.js";
 
 const PATH = "systems/activities/act-extra-b.js";
 const COIN_BASE_ID = 20300361;
@@ -371,18 +371,25 @@ export function buildWjmjHandlers(protocol) {
           return fillReply(protocol, 32406, { code: 0, msg: "已达最高层", select_list: [] });
         }
         if (st.select_list.length === 0) {
+          const s5Keys = Object.keys(cfg.s5 || {}).map((k) => toNum(k, 0)).filter((n) => n > 0);
+          const maxCfgId = s5Keys.length > 0 ? Math.max(...s5Keys) : 21;
+          const clampOpt = (id) => {
+            const cid = Math.max(1, Math.min(maxCfgId, id));
+            return { id: cid, child_id: cid };
+          };
           const nextLayer = st.layer + 1;
           const tier = nextLayer <= 10 ? 0 : nextLayer <= 20 ? 10 : 20;
           if (nextLayer === 10 || nextLayer === 20 || nextLayer === 30) {
-            st.select_list = [{ id: tier + 3, child_id: tier + 3 }];
+            st.select_list = [clampOpt(tier + 3)];
           } else {
             const opts = [
-              { id: tier + 1, child_id: tier + 1 },
-              { id: tier + 5, child_id: tier + 5 },
-              { id: tier + 6, child_id: tier + 6 },
+              clampOpt(tier + 1),
+              clampOpt(tier + 5),
+              clampOpt(tier + 6),
             ];
-            if (nextLayer % 2 === 0) opts[1] = { id: tier + 2, child_id: tier + 2 };
-            st.select_list = opts;
+            if (nextLayer % 2 === 0) opts[1] = clampOpt(tier + 2);
+            const seen = new Set();
+            st.select_list = opts.filter((o) => (seen.has(o.id) ? false : (seen.add(o.id), true)));
           }
           savePlayer(ctx);
         }
@@ -553,7 +560,7 @@ export function buildWjmjHandlers(protocol) {
           const push32410 = fillReply(pushProto, 32410, {
             coin: gainedCoin,
             replay_id: sim.playId,
-            battle_type: 2,
+            battle_type: 62,
             result: sim.resultCode,
             round_end: sim.roundEnd,
             round_max: sim.roundMax,
@@ -565,6 +572,7 @@ export function buildWjmjHandlers(protocol) {
             award: awardOut,
           });
           if (push32410 && typeof ctx.send === "function") {
+            ctx.send(30001, build30001Packet(sim, { battleType: 62 }));
             ctx.send(32410, push32410);
           }
           return fillReply(protocol, 32409, { code: 1, msg: "ok", event_id: evt.id });
