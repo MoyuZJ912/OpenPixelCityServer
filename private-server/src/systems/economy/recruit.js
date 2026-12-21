@@ -13,13 +13,17 @@ import {
   isObject,
 } from "./state.js";
 import { ensureCore, addHeroByBase } from "../core/state.js";
+import { heroList } from "../core/hero.js";
 import { playerInfo } from "../core/player.js";
 import { recordProgressionEvent, PROGRESSION_EVENT_TYPES } from "../progression.js";
+import { captureBag, pushBagDiff, baseIdsOf } from "./recruit-common.js";
 
 const PATH = "systems/economy/recruit.js";
 const DEFAULT_RNG = 20261220;
 const MAX_HISTORY = 100;
 const FIVE_STAR_PITY = 10; // 连续 9 次未出 5 星后，第 10 次必出
+const FIRST_SINGLE_TUTORIAL_POOL = 101; // p4u5b_cfg[3][101]: 203010 雪伊 (5星), 对应新手引导 100030/100040/100060
+const FIRST_TEN_TUTORIAL_POOL = 104; // p4u5b_cfg[3][104]: 204030 伊米尔 (5星), 对应引导 100340/100360
 
 function table(ctx, name) {
   try {
@@ -105,6 +109,7 @@ function ensureTypeState(econ, type, nowMs) {
   st.sum_count = Math.max(0, safeInt(st.sum_count, 0));
   st.pity = Math.max(0, safeInt(st.pity, 0));
   st.ten_ensure = type === 1 ? FIVE_STAR_PITY : 0;
+  if (type === 1) st.first_ten_done = !!st.first_ten_done;
   if (type !== 1 && st.pity !== 0) st.pity = 0;
   return { st, changed };
 }
@@ -151,6 +156,17 @@ function resolveHeroBaseId(heroCfg, rawId) {
   return 0;
 }
 
+function parsePoolHeroes(pool, heroCfg) {
+  const heroes = [];
+  for (const rowHero of parseTriples(pool && pool.h2e3ro)) {
+    const baseId = resolveHeroBaseId(heroCfg, rowHero.rawId);
+    if (baseId > 0 && rowHero.star > 0) {
+      heroes.push({ baseId, star: rowHero.star, weight: Math.max(1, rowHero.weight) });
+    }
+  }
+  return heroes;
+}
+
 function heroPools(ctx, row) {
   const p4 = table(ctx, "p4u5b_cfg") || {};
   const poolTable = p4["3"] && typeof p4["3"] === "object" ? p4["3"] : {};
@@ -161,18 +177,25 @@ function heroPools(ctx, row) {
     const poolId = safeInt(pair.base_id, 0);
     const pool = poolTable[String(poolId)];
     if (!pool) continue;
-    const heroes = [];
-    for (const rowHero of parseTriples(pool.h2e3ro)) {
-      const baseId = resolveHeroBaseId(heroCfg, rowHero.rawId);
-      if (baseId > 0 && rowHero.star > 0) {
-        heroes.push({ baseId, star: rowHero.star, weight: Math.max(1, rowHero.weight) });
-      }
-    }
+    const heroes = parsePoolHeroes(pool, heroCfg);
     if (heroes.length > 0) {
       out.push({ id: poolId, weight: Math.max(1, pair.num), heroes });
     }
   }
   return out;
+}
+
+function drawFromPoolId(ctx, poolId, rec) {
+  const p4 = table(ctx, "p4u5b_cfg") || {};
+  const poolTable = p4["3"] && typeof p4["3"] === "object" ? p4["3"] : {};
+  const pool = poolTable[String(poolId)];
+  if (!pool) return null;
+  const heroTable = table(ctx, "h4e5ro_cfg") || {};
+  const heroCfg = heroTable["2"] && typeof heroTable["2"] === "object" ? heroTable["2"] : {};
+  const heroes = parsePoolHeroes(pool, heroCfg);
+  if (heroes.length === 0) return null;
+  const hero = weightedPick(heroes, (h) => h.weight, () => nextRandom(rec));
+  return hero ? { poolId: safeInt(poolId, 0), baseId: hero.baseId, star: hero.star } : null;
 }
 
 function weightedPick(items, weightOf, rand) {
@@ -279,6 +302,16 @@ function pushPlayerInfo(ctx) {
   }
 }
 
+function pushHeroList(ctx) {
+  if (!ctx || typeof ctx.send !== "function") return;
+  try {
+    const view = heroList(ctx);
+    if (view) ctx.send(12000, view);
+  } catch {
+    // A hero list sync push must never fail the draw itself.
+  }
+}
+
 function recruitListView(ctx, typeRows) {
   const { econ, dirty } = getEconomy(ctx.player, ctx.now);
   let changed = !!dirty;
@@ -329,6 +362,8 @@ function recruitDraw(ctx, rows) {
   if (!costChoice) {
     return failResponse(type, count, "招募货币不足", st.daily_count);
   }
+  const costBagIds = baseIdsOf(costChoice.costs);
+  const beforeBag = captureBag(core, costBagIds);
   if (costChoice.costs.length > 0 && !payCosts(econ, costChoice.costs)) {
     return failResponse(type, count, "招募货币不足", st.daily_count);
   }
@@ -341,11 +376,25 @@ function recruitDraw(ctx, rows) {
     if (id > 0) ownedBase.add(id);
   }
 
+  const needFirstSingle = type === 1 && st.sum_count === 0;
+  const needFirstTen = type === 1 && count >= 10 && !st.first_ten_done;
+  const firstTenIndex = needFirstSingle ? 1 : 0;
+  let gaveFirstTen = false;
+
   const results = [];
   const added = [];
   for (let i = 0; i < count; i++) {
-    const forceFive = type === 1 && st.pity >= FIVE_STAR_PITY - 1;
-    const picked = drawHero(pools, rec, forceFive);
+    let picked = null;
+    if (needFirstSingle && i === 0) {
+      picked = drawFromPoolId(ctx, FIRST_SINGLE_TUTORIAL_POOL, rec);
+    } else if (needFirstTen && i === firstTenIndex) {
+      picked = drawFromPoolId(ctx, FIRST_TEN_TUTORIAL_POOL, rec);
+      if (picked) gaveFirstTen = true;
+    }
+    if (!picked) {
+      const forceFive = type === 1 && st.pity >= FIVE_STAR_PITY - 1;
+      picked = drawHero(pools, rec, forceFive);
+    }
     if (!picked) {
       // Pools were validated above; this should not happen. Refund as a guard.
       if (costChoice.costs.length > 0) grantItems(econ, costChoice.costs);
@@ -371,6 +420,7 @@ function recruitDraw(ctx, rows) {
   }
 
   if (free) st.daily_count += 1;
+  if (gaveFirstTen) st.first_ten_done = true;
   st.sum_count += count;
 
   const bonus = parseGoods(row.a2w3ard).map((item) => ({
@@ -390,9 +440,14 @@ function recruitDraw(ctx, rows) {
   if (rec.results.length > MAX_HISTORY) rec.results.splice(0, rec.results.length - MAX_HISTORY);
   savePlayer(ctx);
   pushPlayerInfo(ctx);
+  pushBagDiff(ctx, beforeBag, costBagIds);
+  pushHeroList(ctx);
 
   try {
     recordProgressionEvent(ctx, PROGRESSION_EVENT_TYPES.recruitHero, count);
+    if (results.some((r) => r.i2s3_show_new === 1)) {
+      recordProgressionEvent(ctx, 109, 1);
+    }
   } catch {
     // Task/guide progress is a side effect; do not fail a completed draw.
   }
@@ -414,7 +469,7 @@ export function registerRecruit(dispatch) {
     "英雄招募类型列表（每日免费/累计次数/5星保底阈值）；主卡池 12700");
 
   reg(12701, (ctx) => recruitDraw(ctx, typeRows(ctx)),
-    "英雄招募单抽/多抽：服务端扣费、10抽5星保底、写 core.heroes、推 11101/任务引导");
+    "英雄招募单抽/多抽：服务端扣费、新手保底(池101/104)、10抽5星保底、写 core.heroes、推 11101/12000/任务引导");
 }
 
 export default { registerRecruit };

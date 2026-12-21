@@ -5,6 +5,8 @@
 //   [3] 特权效果类型；[4] 每日奖励（key 为特权 i2d）
 // 充值 11117 购买 c2h3arge_id 后激活对应特权，并推 21131；21132 为星钻直购。
 import { getEconomy, safeInt, parseGoods, grantItems, canAfford, payCosts, isObject } from "./state.js";
+import { ensureCore } from "../core/state.js";
+import { captureBag, pushBagDiff, pushPlayerInfo, baseIdsOf } from "./recruit-common.js";
 
 const PATH = "systems/economy/privilege.js";
 const DAY_SECONDS = 86400;
@@ -128,9 +130,14 @@ export function registerPrivilege(dispatch, api) {
     if (!Array.isArray(entry.days)) entry.days = [];
     if (entry.days.map(Number).includes(day)) return fail("今日已领取");
     const reward = dailyCfg(api)[String(id)];
-    if (isObject(reward)) grantItems(econ, parseGoods(reward.add_award));
+    const goods = isObject(reward) ? parseGoods(reward.add_award) : [];
+    const affected = baseIdsOf(goods);
+    const before = captureBag(ensureCore(ctx.player, ctx.config).core, affected);
+    if (goods.length) grantItems(econ, goods);
     entry.days.push(day);
     save(ctx);
+    pushPlayerInfo(ctx);
+    if (affected.length) pushBagDiff(ctx, before, affected);
     return { code: 1, msg: "ok", id, day };
   }, "特权每日奖励领取：激活期内按天幂等领取 p4r5ivilege_cfg[4]");
 
@@ -145,13 +152,17 @@ export function registerPrivilege(dispatch, api) {
     const nowS = Math.floor(Number(ctx.now) / 1000);
     if (isActive(st.active[String(id)], nowS)) return fail("特权已激活");
     const cost = safeInt(row.c2o3st, 0);
-    if (cost > 0) {
-      const costs = [{ base_id: 1, num: cost }];
-      if (!canAfford(econ, costs) || !payCosts(econ, costs)) return fail("货币不足");
-    }
-    grantItems(econ, parseGoods(row.a2w3ard));
+    const costs = cost > 0 ? [{ base_id: 1, num: cost }] : [];
+    if (costs.length && !canAfford(econ, costs)) return fail("货币不足");
+    const rewards = parseGoods(row.a2w3ard);
+    const affected = baseIdsOf([...costs, ...rewards]);
+    const before = captureBag(ensureCore(ctx.player, ctx.config).core, affected);
+    if (costs.length && !payCosts(econ, costs)) return fail("货币不足");
+    if (rewards.length) grantItems(econ, rewards);
     const activated = activatePrivilege(econ, api, id, ctx.now);
     save(ctx);
+    pushPlayerInfo(ctx);
+    if (affected.length) pushBagDiff(ctx, before, affected);
     if (activated && activated.changed) {
       try {
         ctx.send(21131, {

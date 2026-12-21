@@ -17,6 +17,8 @@ import {
   openDay,
   isObject,
 } from "./state.js";
+import { ensureCore } from "../core/state.js";
+import { captureBag, pushBagDiff, pushPlayerInfo, baseIdsOf } from "./recruit-common.js";
 
 const PATH = "systems/economy/welfare-p2.js";
 const DAY_SECONDS = 86400;
@@ -157,9 +159,14 @@ export function registerWelfareP2(dispatch, api) {
     const endText = cfg1["16"] && cfg1["16"].v2a3lue;
     const endAt = parseCfgTime(endText);
     const expired = endAt > 0 && Math.floor(Number(ctx.now) / 1000) > endAt;
-    grantItems(econ, parseGoods(expired ? row.n2e3w_gain : row.g2a3in));
+    const rewards = parseGoods(expired ? row.n2e3w_gain : row.g2a3in);
+    const affected = baseIdsOf(rewards);
+    const before = captureBag(ensureCore(ctx.player, ctx.config).core, affected);
+    grantItems(econ, rewards);
     econ.welfare.claimed.push(id);
     save(ctx);
+    pushPlayerInfo(ctx);
+    if (affected.length) pushBagDiff(ctx, before, affected);
     return { r2e3s: 1, m2s3g: "ok", i2d: id };
   }, "每日首充档位领取：按开服天数/累计充值校验，幂等发奖");
 
@@ -233,6 +240,14 @@ export function registerWelfareP2(dispatch, api) {
     if (!Array.isArray(st.days)) st.days = [];
     const rows = specialDayRows(api, id);
     let next = 0;
+    const allGoods = [];
+    for (const row of rows) {
+      if (row.day <= 0 || st.days.includes(row.day)) continue;
+      if (today < safeInt(st.buyTime, 0) + row.day - 1) continue;
+      allGoods.push(...row.goods);
+    }
+    const affected = baseIdsOf(allGoods);
+    const before = captureBag(ensureCore(ctx.player, ctx.config).core, affected);
     for (const row of rows) {
       if (row.day <= 0 || st.days.includes(row.day)) continue;
       if (today < safeInt(st.buyTime, 0) + row.day - 1) continue;
@@ -241,6 +256,10 @@ export function registerWelfareP2(dispatch, api) {
       if (!next) next = row.day;
     }
     save(ctx);
+    if (allGoods.length) {
+      pushPlayerInfo(ctx);
+      if (affected.length) pushBagDiff(ctx, before, affected);
+    }
     return { c2o3de: 1, m2s3g: "ok", n2e3xt_gift_id: 0, i2s3_last: 1 };
   }, "超值首充批量领奖：按购买日逐日解锁，幂等入包");
 
@@ -260,9 +279,13 @@ export function registerWelfareP2(dispatch, api) {
     if (today < safeInt(st.buyTime, 0) + day - 1) return fail("奖励尚未开放");
     if (!Array.isArray(st.days)) st.days = [];
     if (st.days.includes(day)) return fail("奖励已领取");
+    const affected = baseIdsOf(row.goods);
+    const before = captureBag(ensureCore(ctx.player, ctx.config).core, affected);
     grantItems(econ, row.goods);
     st.days.push(day);
     save(ctx);
+    pushPlayerInfo(ctx);
+    if (affected.length) pushBagDiff(ctx, before, affected);
     return { code: 1, msg: "ok", id, day };
   }, "超值首充每日奖励领取：购买日/天数/幂等校验");
 
@@ -307,9 +330,14 @@ export function registerWelfareP2(dispatch, api) {
     if (chargeId > 0 && !safeInt(fc.springBought[String(giftId)], 0)) return fail("礼包尚未购买");
     if (!isObject(fc.claimed)) fc.claimed = {};
     if (safeInt(fc.claimed[`spring_${giftId}`], 0)) return fail("礼包已领取");
-    grantItems(econ, parseGoods(row.g2a3in));
+    const rewards = parseGoods(row.g2a3in);
+    const affected = baseIdsOf(rewards);
+    const before = captureBag(ensureCore(ctx.player, ctx.config).core, affected);
+    grantItems(econ, rewards);
     fc.claimed[`spring_${giftId}`] = 1;
     save(ctx);
+    pushPlayerInfo(ctx);
+    if (affected.length) pushBagDiff(ctx, before, affected);
     return { code: 1, msg: "ok", activity_id: activityId };
   }, "新春首充领取：免费档需先购首档，按档位幂等");
 
@@ -318,8 +346,7 @@ export function registerWelfareP2(dispatch, api) {
     const { econ } = getEconomy(ctx.player, ctx.now);
     const st = refreshSharePeriods(econ, ctx.now);
     const friends = socialFriends(ctx);
-    const monthLevel = safeInt(((api.shareCfg() || {})["1"] || {})["6"] || {}, 0) ||
-      safeInt((((api.shareCfg() || {})["1"] || {})["6"] || {}).v2a3l, 0);
+    const monthLevel = safeInt((((api.shareCfg() || {})["1"] || {})["6"] || {}).v2a3l, 0);
     const monthList = friends.filter((f) => f.l2e3vel >= monthLevel);
     save(ctx);
     return {
@@ -364,9 +391,14 @@ export function registerWelfareP2(dispatch, api) {
     const need = safeInt(conf[String(id)].c2o3unt, 0);
     if (safeInt(st.weekCount, 0) < need) return fail("分享次数不足");
     if (st.weekGain.map(Number).includes(id)) return fail("奖励已领取");
-    grantItems(econ, parseGoods(conf[String(id)].a2w3ard));
+    const rewards = parseGoods(conf[String(id)].a2w3ard);
+    const affected = baseIdsOf(rewards);
+    const before = captureBag(ensureCore(ctx.player, ctx.config).core, affected);
+    grantItems(econ, rewards);
     st.weekGain.push(id);
     save(ctx);
+    pushPlayerInfo(ctx);
+    if (affected.length) pushBagDiff(ctx, before, affected);
     return { i2d: id, r2e3s: 1, m2s3g: "ok" };
   }, "周分享奖励领取：按 c2o3unt 门槛校验并幂等");
 
@@ -381,9 +413,14 @@ export function registerWelfareP2(dispatch, api) {
     const need = safeInt(conf[String(id)].c2o3unt, 0);
     if (safeInt(st.monthCount, 0) < need) return fail("分享次数不足");
     if (st.monthGain.map(Number).includes(id)) return fail("奖励已领取");
-    grantItems(econ, parseGoods(conf[String(id)].a2w3ard));
+    const rewards = parseGoods(conf[String(id)].a2w3ard);
+    const affected = baseIdsOf(rewards);
+    const before = captureBag(ensureCore(ctx.player, ctx.config).core, affected);
+    grantItems(econ, rewards);
     st.monthGain.push(id);
     save(ctx);
+    pushPlayerInfo(ctx);
+    if (affected.length) pushBagDiff(ctx, before, affected);
     return { i2d: id, r2e3s: 1, m2s3g: "ok" };
   }, "月分享奖励领取：按 c2o3unt 门槛校验并幂等");
 
@@ -401,9 +438,14 @@ export function registerWelfareP2(dispatch, api) {
     const needCount = safeInt(row.c2o3unt, 0);
     const count = socialFriends(ctx).filter((f) => f.l2e3vel >= needLevel).length;
     if (count < needCount) return fail("好友数量不足");
-    grantItems(econ, parseGoods(row.a2w3ard));
+    const rewards = parseGoods(row.a2w3ard);
+    const affected = baseIdsOf(rewards);
+    const before = captureBag(ensureCore(ctx.player, ctx.config).core, affected);
+    grantItems(econ, rewards);
     st.friendGain.push({ i2d: id, g2a3in: needCount });
     save(ctx);
+    pushPlayerInfo(ctx);
+    if (affected.length) pushBagDiff(ctx, before, affected);
     return { i2d: id, r2e3s: 1, m2s3g: "ok" };
   }, "好友分享奖励领取：按好友等级/数量门槛校验并幂等");
 

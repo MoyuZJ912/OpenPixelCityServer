@@ -82,7 +82,7 @@ test("systems/recruit: 主招募 12700/12701", async (t) => {
     }
   });
 
-  await t.test("12701 免费单抽 → 付费单抽 → 9次未出5星保底", async () => {
+  await t.test("12701 首抽必出203010(雪伊5星)并推12000 → 付费单抽 → 9次未出5星保底", async () => {
     const beforeHeroes = heroCount();
     const beforeDiamonds = currency("g2o3ld");
     const beforeScrolls = recruitScrolls();
@@ -90,8 +90,16 @@ test("systems/recruit: 主招募 12700/12701", async (t) => {
     const free = await call(12701, { t2y3pe: 1, c2o3unt: 1 });
     assert.equal(free.decoded.c2o3de, 1);
     assert.equal(free.decoded.h2e3ro_list.length, 1);
+    assert.equal(free.decoded.h2e3ro_list[0].b2a3se_id, 203010, "首抽必出池101的203010(雪伊)");
+    assert.equal(free.decoded.h2e3ro_list[0].s2t3ar, 5, "首抽雪伊应为5星");
+    assert.equal(free.decoded.h2e3ro_list[0].i2s3_show_new, 1, "首抽雪伊应标记为新英雄");
+    assert.equal(player.state.economy.recruit.types["1"].pity, 0, "出5星后保底计数归零");
     assert.equal(free.decoded.d2a3ily_count, 1);
     assert.equal(heroCount(), beforeHeroes + 1);
+    assert.ok(ensureCore(player, config).core.heroes.list.some((h) => h.b2a3se_id === 203010 && h.s2t3ar === 5));
+    const heroSync = free.pushes.find((p) => p.id === 12000);
+    assert.ok(heroSync, "12701 应推送 12000 同步英雄列表");
+    assert.ok(heroSync.decoded.l2i3st.some((h) => h.b2a3se_id === 203010 && h.s2t3ar === 5));
     assert.equal(currency("g2o3ld"), beforeDiamonds, "免费抽不应扣星钻");
     assert.equal(recruitScrolls(), beforeScrolls, "免费抽不应扣招募卷");
     assert.equal(currency("p2u3b_score"), beforeScore + 10, "type1 每次送 10 积分");
@@ -102,6 +110,7 @@ test("systems/recruit: 主招募 12700/12701", async (t) => {
     assert.equal(paid.decoded.h2e3ro_list.length, 1);
     assert.equal(paid.decoded.d2a3ily_count, 1, "付费单抽不消耗每日免费次数");
     assert.equal(recruitScrolls(), beforePaidScrolls - 1, "优先扣 1 张招募卷");
+    assert.ok(paid.pushes.some((p) => p.id === 11303 || p.id === 11304), "消耗招募卷应推送背包变化");
     assert.equal(currency("g2o3ld"), beforeDiamonds, "有招募卷时不扣星钻");
     assert.equal(currency("p2u3b_score"), beforeScore + 20);
 
@@ -133,6 +142,10 @@ test("systems/recruit: 主招募 12700/12701", async (t) => {
     const ten = await call(12701, { t2y3pe: 1, c2o3unt: 10 });
     assert.equal(ten.decoded.c2o3de, 1);
     assert.equal(ten.decoded.h2e3ro_list.length, 10);
+    assert.equal(ten.decoded.h2e3ro_list[0].b2a3se_id, 204030, "首次十连必出池104的204030(伊米尔)");
+    assert.equal(ten.decoded.h2e3ro_list[0].s2t3ar, 5, "首次十连伊米尔应为5星");
+    assert.equal(player.state.economy.recruit.types["1"].first_ten_done, true);
+    assert.ok(ten.pushes.some((p) => p.id === 12000), "十连也应推送 12000");
     assert.equal(heroCount(), beforeHeroes + 10);
     assert.equal(recruitScrolls(), beforeTenScrolls - 10, "十连优先扣 10 张招募卷");
     assert.equal(currency("g2o3ld"), 10000, "有招募卷时不扣星钻");
@@ -197,7 +210,51 @@ test("systems/recruit: 主招募 12700/12701", async (t) => {
     assert.ok(p2);
     assert.equal(p2.state.economy.recruit.types["1"].sum_count, 14);
     assert.equal(p2.state.economy.recruit.types["1"].pity, 3);
+    assert.equal(p2.state.economy.recruit.types["1"].first_ten_done, true);
     assert.equal(p2.state.core.heroes.list.length, 18);
+    noErrors();
+  });
+
+  await t.test("全新账号首次直接十连：第1位203010(雪伊)、第2位204030(伊米尔)", async () => {
+    store.getOrCreateAccount("recruit-ten-first-uid", { channel: "local" });
+    const pTen = store.createPlayer("recruit-ten-first-uid", { name: "首十连测试", sex: 1 });
+    const aTen = store.getAccount("recruit-ten-first-uid");
+    const sentTen = [];
+    const sTen = {
+      uid: String(pTen.uid),
+      account: aTen,
+      player: pTen,
+      send(id, obj) {
+        const fields = protocol.s1toc2.get(id);
+        assert.ok(fields, `s1toc2 missing fields for id ${id}`);
+        sentTen.push({ id, decoded: decodeFields(fields, encodeFields(fields, obj)) });
+      },
+    };
+    await dispatch.handle(sTen, 12701, { t2y3pe: 1, c2o3unt: 10 });
+    const resp = sentTen.find((m) => m.id === 12701);
+    assert.ok(resp);
+    assert.equal(resp.decoded.c2o3de, 1);
+    assert.equal(resp.decoded.h2e3ro_list.length, 10);
+    assert.equal(resp.decoded.h2e3ro_list[0].b2a3se_id, 203010);
+    assert.equal(resp.decoded.h2e3ro_list[0].s2t3ar, 5);
+    assert.equal(resp.decoded.h2e3ro_list[0].i2s3_show_new, 1);
+    assert.equal(resp.decoded.h2e3ro_list[1].b2a3se_id, 204030);
+    assert.equal(resp.decoded.h2e3ro_list[1].s2t3ar, 5);
+    assert.equal(resp.decoded.h2e3ro_list[1].i2s3_show_new, 1);
+    assert.equal(pTen.state.economy.recruit.types["1"].first_ten_done, true);
+    assert.equal(pTen.state.economy.recruit.types["1"].sum_count, 10);
+    const heroSync = sentTen.find((m) => m.id === 12000);
+    assert.ok(heroSync);
+    assert.ok(heroSync.decoded.l2i3st.some((h) => h.b2a3se_id === 203010 && h.s2t3ar === 5));
+    assert.ok(heroSync.decoded.l2i3st.some((h) => h.b2a3se_id === 204030 && h.s2t3ar === 5));
+
+    // 第二次十连不再强插新手池（除非随机命中）
+    sentTen.length = 0;
+    await dispatch.handle(sTen, 12701, { t2y3pe: 1, c2o3unt: 10 });
+    const resp2 = sentTen.find((m) => m.id === 12701);
+    assert.equal(resp2.decoded.c2o3de, 1);
+    assert.notEqual(resp2.decoded.h2e3ro_list[0].b2a3se_id, 203010);
+    assert.notEqual(resp2.decoded.h2e3ro_list[0].b2a3se_id, 204030);
     noErrors();
   });
 });

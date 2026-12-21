@@ -17,6 +17,8 @@ import {
 } from "./state.js";
 import { buildLimitedGiftResponse, buildVipGiftList, limitedBucket } from "./charge-tabs.js";
 import { playerInfo } from "../core/player.js";
+import { ensureCore } from "../core/state.js";
+import { captureBag, pushBagDiff, baseIdsOf } from "./recruit-common.js";
 
 const PATH = "systems/economy/charge-p1.js";
 
@@ -151,7 +153,9 @@ export function registerChargeP1(dispatch, api) {
       base_id: g.base_id,
       num: g.num * days,
     }));
-    grantRewards(econ, api, daily);
+    const affected = baseIdsOf(daily);
+    const before = captureBag(ensureCore(ctx.player, ctx.config).core, affected);
+    const vipChange = grantRewards(econ, api, daily);
     econ.monthCards[String(id)] = {
       ...st,
       times: times + 1,
@@ -159,6 +163,8 @@ export function registerChargeP1(dispatch, api) {
       g2o3ld: progress,
     };
     save(ctx);
+    pushVipRefresh(ctx, api, econ, vipChange);
+    if (affected.length) pushBagDiff(ctx, before, affected);
     return { c2o3de: 1, m2s3g: "ok", i2d: id, t2i3mes: times + 1 };
   }, "月卡激活：累计充值达标后领取 30 天奖励，记录到期时间并幂等");
 
@@ -180,13 +186,17 @@ export function registerChargeP1(dispatch, api) {
     if (count >= limit) return fail("礼包已领取");
     const bid = safeInt(gift.s2e3ll_bid, 0);
     const price = safeInt(gift.s2e3ll_price, 0);
-    if (bid > 0 && price > 0) {
-      const cost = [{ base_id: bid, num: price }];
-      if (!canAfford(econ, cost) || !payCosts(econ, cost)) return fail("货币不足");
-    }
-    grantRewards(econ, api, parseGoods(gift.a2w3ard));
+    const cost = (bid > 0 && price > 0) ? [{ base_id: bid, num: price }] : [];
+    if (cost.length && !canAfford(econ, cost)) return fail("货币不足");
+    const rewards = parseGoods(gift.a2w3ard);
+    const affected = baseIdsOf([...cost, ...rewards]);
+    const before = captureBag(ensureCore(ctx.player, ctx.config).core, affected);
+    if (cost.length && !payCosts(econ, cost)) return fail("货币不足");
+    const vipChange = grantRewards(econ, api, rewards);
     econ.vipGifts[String(giftId)] = count + 1;
     save(ctx);
+    pushVipRefresh(ctx, api, econ, vipChange);
+    if (affected.length) pushBagDiff(ctx, before, affected);
     return { c2o3de: 1, m2s3g: "ok", v2i3p_lev: level, g2i3ft_id: giftId, t2i3mes: count + 1 };
   }, "VIP 礼包免费/货币领取：校验 VIP 等级、限购、成本并入包");
 
@@ -249,20 +259,30 @@ export function registerChargeP1(dispatch, api) {
     if (sign === 1) {
       if (!safeInt(st.leadStatus, 0) || safeInt(st.leadClaimed, 0)) return fail("引导奖励不可领取");
       const row = (conf["2"] || {})["1"] || {};
-      grantRewards(econ, api, parseGoods(row.a2w3ard));
+      const rewards = parseGoods(row.a2w3ard);
+      const affected = baseIdsOf(rewards);
+      const before = captureBag(ensureCore(ctx.player, ctx.config).core, affected);
+      const vipChange = grantRewards(econ, api, rewards);
       st.leadStatus = 0;
       st.leadClaimed = 1;
       save(ctx);
+      pushVipRefresh(ctx, api, econ, vipChange);
+      if (affected.length) pushBagDiff(ctx, before, affected);
       return { code: 1, msg: "ok", sign };
     }
     if (sign === 2) {
       if (!safeInt(st.buyStatus, 0)) return fail("尚未购买终身卡");
       if (String(st.giftClaimDay || "") === today) return fail("今日已领取");
       const row = (conf["2"] || {})["2"] || {};
-      grantRewards(econ, api, parseGoods(row.a2w3ard));
+      const rewards = parseGoods(row.a2w3ard);
+      const affected = baseIdsOf(rewards);
+      const before = captureBag(ensureCore(ctx.player, ctx.config).core, affected);
+      const vipChange = grantRewards(econ, api, rewards);
       st.giftStatus = 2;
       st.giftClaimDay = today;
       save(ctx);
+      pushVipRefresh(ctx, api, econ, vipChange);
+      if (affected.length) pushBagDiff(ctx, before, affected);
       return { code: 1, msg: "ok", sign };
     }
     return fail("参数错误");
@@ -294,9 +314,14 @@ export function registerChargeP1(dispatch, api) {
     const count = Math.max(0, safeInt(bucket.counts[String(giftId)], 0));
     const limit = Math.max(1, safeInt(gift.l2i3mit_num, 1));
     if (count >= limit) return fail("本期已领取");
-    grantItems(econ, parseGoods(gift.a2w3ard));
+    const rewards = parseGoods(gift.a2w3ard);
+    const affected = baseIdsOf(rewards);
+    const before = captureBag(ensureCore(ctx.player, ctx.config).core, affected);
+    grantItems(econ, rewards);
     bucket.counts[String(giftId)] = count + 1;
     save(ctx);
+    pushVipRefresh(ctx, api, econ, null);
+    if (affected.length) pushBagDiff(ctx, before, affected);
     return { c2o3de: 1, m2s3g: "ok", g2i3ft_id: giftId };
   }, "周/月限购礼包免费领取：开放日/等级/限购校验，写本期次数并入包");
 
@@ -377,9 +402,13 @@ export function registerChargeP1(dispatch, api) {
       }
     }
     for (const [id, num] of seen) goods.push({ base_id: id, num });
+    const affected = baseIdsOf(goods);
+    const before = captureBag(ensureCore(ctx.player, ctx.config).core, affected);
     grantItems(econ, goods);
     st.awarded.push(day);
     save(ctx);
+    pushVipRefresh(ctx, api, econ, null);
+    if (affected.length) pushBagDiff(ctx, before, affected);
     return { c2o3de: 1, m2s3g: "ok", d2a3y: day };
   }, "每日充值领奖：校验达标天数与幂等，按配置发奖并记录已领");
 }

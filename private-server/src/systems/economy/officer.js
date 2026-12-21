@@ -14,6 +14,7 @@ import {
   readConfig,
   parseGain,
   grantRewards,
+  pushRewardTip,
 } from "../core/state.js";
 import { recordMainTaskEvent } from "../core/task.js";
 import { syncGuideTriggers, deriveMainTaskValue } from "../guide-engine.js";
@@ -224,6 +225,7 @@ export function registerOfficer(dispatch) {
       if (typeof ctx.send === "function") {
         ctx.send(16500, view);
         pushPlayerInfo(ctx);
+        pushRewardTip(ctx, rewards, 1);
       }
       syncGuideTriggers(ctx);
       return null;
@@ -231,6 +233,7 @@ export function registerOfficer(dispatch) {
     if (typeof ctx.send === "function") {
       ctx.send(16500, view);
       pushPlayerInfo(ctx);
+      pushRewardTip(ctx, rewards, 1);
     }
     syncGuideTriggers(ctx);
     return response;
@@ -265,9 +268,10 @@ export function registerOfficer(dispatch) {
     const nextLevel = level + 1;
     officer.level = nextLevel;
     try { ctx.store.savePlayer(ctx.player); } catch { /* ignore */ }
-    // 主城等级类主线（type 81/100 等）使用官职等级派生；同时触发引导条件重算。
+    // 主城等级类主线（type 81/100 等）使用官职等级派生；同步 11101 更新 o2f3ficer 并触发引导重算。
     recordMainTaskEvent(ctx, 81, nextLevel, { mode: "max", sync: false });
     recordMainTaskEvent(ctx, 100, nextLevel, { mode: "max", sync: false });
+    pushPlayerInfo(ctx);
     syncGuideTriggers(ctx);
     return { c2o3de: 1, m2s3g: "ok", level: nextLevel };
   }, {

@@ -11,7 +11,18 @@ import {
   grantItems,
   safeInt,
   dayKey,
+  isObject,
 } from "./state.js";
+import { ensureCore } from "../core/state.js";
+import {
+  captureBag,
+  pushBagDiff,
+  pushPlayerInfo,
+  pushRewardNotice,
+  baseIdsOf,
+  table,
+  giftUnlocked,
+} from "./recruit-common.js";
 
 const PATH = "systems/economy/wish.js";
 
@@ -174,16 +185,21 @@ export function registerWish(dispatch, api) {
     const loss = times === 10 ? TEN_LOSS : ONE_LOSS;
     const gloss = times === 10 ? TEN_GLOSS : ONE_GLOSS;
     let useGold = false;
+    let paid = loss;
     if (canAfford(econ, loss)) {
-      payCosts(econ, loss);
+      paid = loss;
     } else if (canAfford(econ, gloss)) {
-      payCosts(econ, gloss);
+      paid = gloss;
       useGold = true;
     } else {
       return fail("招募卷或星钻不足");
     }
+    const core = ensureCore(ctx.player, ctx.config).core;
     const heroes = heroList(api);
     const selected = safeInt(st.selectId, 0) || (heroes.length ? heroes[0] : 101010);
+    const possibleIds = [...baseIdsOf(paid), ...heroes.map((id) => heroItemId(api, id))];
+    const before = captureBag(core, possibleIds);
+    payCosts(econ, paid);
     const results = [];
     const rewards = [];
     for (let i = 0; i < times; i++) {
@@ -216,6 +232,9 @@ export function registerWish(dispatch, api) {
     });
     if (st.results.length > 100) st.results.splice(0, st.results.length - 100);
     ctx.store.savePlayer(ctx.player);
+    pushPlayerInfo(ctx);
+    pushBagDiff(ctx, before, [...baseIdsOf(paid), ...baseIdsOf(rewards)]);
+    pushRewardNotice(ctx, 1, rewards);
     return {
       c2o3de: 1,
       m2s3g: "ok",
@@ -280,11 +299,16 @@ export function registerWish(dispatch, api) {
     if (chargeId > 0) return fail("需充值购买（本地充值已禁用）");
     const cost = price > 0 && bid > 0 ? [{ base_id: bid, num: price }] : [];
     if (cost.length && !canAfford(econ, cost)) return fail("货币不足");
-    if (cost.length) payCosts(econ, cost);
     const reward = parseGoods(g.a2w3ard);
+    const affected = baseIdsOf([...cost, ...reward]);
+    const before = captureBag(ensureCore(ctx.player, ctx.config).core, affected);
+    if (cost.length) payCosts(econ, cost);
     grantItems(econ, reward);
     st.giftTimes[String(giftId)] = bought + 1;
     ctx.store.savePlayer(ctx.player);
+    pushPlayerInfo(ctx);
+    pushBagDiff(ctx, before, affected);
+    pushRewardNotice(ctx, 1, reward);
     return {
       c2o3de: 1,
       m2s3g: "ok",
@@ -297,6 +321,23 @@ export function registerWish(dispatch, api) {
   // 12723 圣物礼包购买（a4c5tivity_gift_cfg 13001..13008）
   reg(12723, async (ctx) => {
     const { econ } = getEconomy(ctx.player, ctx.now);
+    const today = dayKey(ctx.now);
+    if (!isObject(econ.holy)) econ.holy = { buyTimes: {} };
+    if (!isObject(econ.holy.buyTimes)) econ.holy.buyTimes = {};
+    if (typeof econ.holy.day === "string" && econ.holy.day && econ.holy.day !== today) {
+      const holyCfg = table(ctx, "holy_goods_lottery_cfg") || {};
+      const rows = isObject(holyCfg["4"]) ? holyCfg["4"] : {};
+      for (const row of Object.values(rows)) {
+        if (isObject(row) && safeInt(row.r2e3set_type, 0) === 1) {
+          const rid = safeInt(row.g2i3ft_id, 0);
+          if (rid > 0) delete econ.holy.buyTimes[String(rid)];
+        }
+      }
+      econ.holy.free_times = 0;
+      econ.holy.day = today;
+    } else if (!econ.holy.day) {
+      econ.holy.day = today;
+    }
     const giftId = safeInt(ctx.data.gift_id, 0);
     const giftConf = (api.activityGift() || {})["2"] || {};
     const g = giftConf[String(giftId)];
@@ -307,6 +348,7 @@ export function registerWish(dispatch, api) {
       buy_times: Math.max(0, safeInt(econ.holy.buyTimes[String(giftId)], 0)),
     });
     if (!g) return fail("礼包不存在");
+    if (!giftUnlocked(ctx, g)) return fail("礼包尚未解锁");
     const limit = safeInt(g.l2i3mit_num, 0);
     const bought = Math.max(0, safeInt(econ.holy.buyTimes[String(giftId)], 0));
     if (bought >= limit) return fail("礼包已达限购");
@@ -316,10 +358,16 @@ export function registerWish(dispatch, api) {
     if (chargeId > 0) return fail("需充值购买（本地充值已禁用）");
     const cost = price > 0 && bid > 0 ? [{ base_id: bid, num: price }] : [];
     if (cost.length && !canAfford(econ, cost)) return fail("货币不足");
+    const rewards = parseGoods(g.a2w3ard);
+    const affected = baseIdsOf([...cost, ...rewards]);
+    const before = captureBag(ensureCore(ctx.player, ctx.config).core, affected);
     if (cost.length) payCosts(econ, cost);
-    grantItems(econ, parseGoods(g.a2w3ard));
+    grantItems(econ, rewards);
     econ.holy.buyTimes[String(giftId)] = bought + 1;
     ctx.store.savePlayer(ctx.player);
+    pushPlayerInfo(ctx);
+    pushBagDiff(ctx, before, affected);
+    pushRewardNotice(ctx, 1, rewards);
     return { code: 1, msg: "ok", gift_id: giftId, buy_times: bought + 1 };
-  }, "圣物礼包购买；扣货币+加物品");
+  }, "圣物礼包购买；扣货币+加物品并同步 11101/11303/11311");
 }

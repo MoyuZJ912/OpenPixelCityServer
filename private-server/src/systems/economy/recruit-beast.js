@@ -283,7 +283,21 @@ export function beastDraw(ctx) {
     if (!canAfford(econ, costs)) return failDraw(st, "魔宠召唤石不足");
   }
 
-  const allGoodsIds = poolGoods(ctx, poolIdFor(ctx, stage, 0)).map((r) => safeInt(r.i2t3em_id, 0));
+  const stagePoolIds = new Set();
+  for (const r of Object.values(cfgOf(ctx, 5))) {
+    if (r && safeInt(r.s2t3age, 0) === stage) {
+      const pid = safeInt(r.p2o3ol_id, 0);
+      if (pid > 0) stagePoolIds.add(pid);
+    }
+  }
+  stagePoolIds.add(poolId);
+  const allGoodsIds = [];
+  for (const pid of stagePoolIds) {
+    for (const r of poolGoods(ctx, pid)) {
+      const id = safeInt(r.i2t3em_id, 0);
+      if (id > 0) allGoodsIds.push(id);
+    }
+  }
   const affected = [...baseIdsOf(costs), ...allGoodsIds];
   const core = ensureCore(ctx.player, ctx.config).core;
   const before = captureBag(core, affected);
@@ -325,7 +339,7 @@ export function beastDraw(ctx) {
 
   savePlayer(ctx);
   pushPlayerInfo(ctx);
-  pushBagDiff(ctx, before, affected);
+  pushBagDiff(ctx, before, [...affected, ...baseIdsOf(rewards)]);
   // 12706 回包没有奖励字段：用 11311(type=23) 让客户端缓存本次魔宠奖励，
   // 客户端收到 12706 后会用该缓存打开奖励弹窗/结算页。
   pushRewardNotice(ctx, 23, rewards);

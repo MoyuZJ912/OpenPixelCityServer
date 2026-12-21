@@ -1,6 +1,8 @@
 // 每日福利礼包（23131/23132，actctrl dailyde3a2l）：
 // 列表来自 a4c5tivity_gift_cfg（g2i3ft_type=6），免费礼包用 23132 领取。
 import { getEconomy, parseGoods, grantItems, safeInt, dayKey } from "./state.js";
+import { ensureCore } from "../core/state.js";
+import { captureBag, pushBagDiff, pushPlayerInfo, baseIdsOf } from "./recruit-common.js";
 
 const PATH = "systems/economy/shops.js";
 const DAILY_GIFT_TYPE = 6;
@@ -70,9 +72,13 @@ export function registerShops(dispatch, api) {
     const bought = safeInt(econ.dailyDeal.bought[String(id)], 0);
     if (bought >= limit) return fail("今日已领取");
     const reward = parseGoods(gift.cfg.a2w3ard);
+    const affected = baseIdsOf(reward);
+    const before = captureBag(ensureCore(ctx.player, ctx.config).core, affected);
     grantItems(econ, reward);
     econ.dailyDeal.bought[String(id)] = bought + 1;
     ctx.store.savePlayer(ctx.player);
+    pushPlayerInfo(ctx);
+    if (affected.length) pushBagDiff(ctx, before, affected);
     return {
       c2o3de: 1,
       m2s3g: "ok",

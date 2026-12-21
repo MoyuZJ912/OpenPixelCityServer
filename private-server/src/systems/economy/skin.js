@@ -11,6 +11,8 @@ import {
   openDay,
   isObject,
 } from "./state.js";
+import { ensureCore } from "../core/state.js";
+import { captureBag, pushBagDiff, pushPlayerInfo, baseIdsOf } from "./recruit-common.js";
 
 const PATH = "systems/economy/skin.js";
 
@@ -91,10 +93,15 @@ export function registerSkin(dispatch, api) {
     if (limit > 0 && count >= limit) return fail("已达购买上限");
     const costs = priceCosts(entry);
     if (costs.length && !canAfford(econ, costs)) return fail("货币不足");
+    const rewards = parseGoods(entry.g2a3in_goods);
+    const affected = baseIdsOf([...costs, ...rewards]);
+    const before = captureBag(ensureCore(ctx.player, ctx.config).core, affected);
     if (costs.length && !payCosts(econ, costs)) return fail("货币不足");
-    grantItems(econ, parseGoods(entry.g2a3in_goods));
+    if (rewards.length) grantItems(econ, rewards);
     counts[String(id)] = count + 1;
     save(ctx);
+    pushPlayerInfo(ctx);
+    if (affected.length) pushBagDiff(ctx, before, affected);
     try {
       ctx.send(21112, { i2d: id, t2i3mes: count + 1 });
     } catch { /* ignore */ }

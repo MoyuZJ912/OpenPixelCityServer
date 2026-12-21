@@ -5,6 +5,8 @@
 // 旧存档的单对象由 ensureBattlePassRoot 迁移。23100 由 battle/pass.js 读同一根对象。
 import { getEconomy, safeInt, parseGoods, grantItems, isObject } from "./state.js";
 import { ensureBattlePassRoot } from "../battle/common.js";
+import { ensureCore } from "../core/state.js";
+import { captureBag, pushBagDiff, pushPlayerInfo, baseIdsOf } from "./recruit-common.js";
 
 const PATH = "systems/economy/battlepass.js";
 const DAY_SECONDS = 86400;
@@ -136,6 +138,13 @@ export function registerBattlePass(dispatch, api) {
     const claimedCharge = new Set(bucket.c2h3arge.map((x) => safeInt(x && typeof x === "object" ? x.i2d : x, 0)));
     const normalOut = [];
     const chargeOut = [];
+    const affected = [];
+    for (const row of rows) {
+      if (normalIn.includes(row.id) || chargeIn.includes(row.id)) {
+        affected.push(...baseIdsOf(row.normal), ...baseIdsOf(row.charge));
+      }
+    }
+    const before = captureBag(ensureCore(ctx.player, ctx.config).core, affected);
     for (const id of normalIn) {
       if (claimedNormal.has(id)) continue;
       const row = byId.get(id);
@@ -158,6 +167,10 @@ export function registerBattlePass(dispatch, api) {
       }
     }
     ctx.store.savePlayer(ctx.player);
+    if (normalOut.length || chargeOut.length) {
+      pushPlayerInfo(ctx);
+      if (affected.length) pushBagDiff(ctx, before, affected);
+    }
     return {
       c2o3de: 1,
       m2s3g: "ok",

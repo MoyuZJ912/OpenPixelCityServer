@@ -722,13 +722,89 @@ export function registerMj(dispatch, api) {
     };
   }, "公会秘境排行（本地）");
 
-  // 18126 公会成员列表
+  // 18126 公会成员列表（只读 __xk_social_system__.xkSocialDb）
   reg(18126, async (ctx) => {
     const st = ensureMj(api, ctx);
     if (!st) return { members: [] };
     if (st.changed) ctx.store.savePlayer(ctx.player);
-    return { members: [] };
-  }, "公会成员列表（本地无公会成员数据，恒空数组）", "partial");
+    const p = ctx.player;
+    const pid = safeInt(p && p.id, 0);
+    const socialAcc = ctx.store && typeof ctx.store.getAccount === "function"
+      ? ctx.store.getAccount("__xk_social_system__")
+      : null;
+    const socialDb = socialAcc && socialAcc.xkSocialDb && typeof socialAcc.xkSocialDb === "object"
+      ? socialAcc.xkSocialDb
+      : null;
+    const guilds = socialDb && socialDb.guilds && typeof socialDb.guilds === "object"
+      ? socialDb.guilds
+      : null;
+    if (!guilds || pid <= 0) return { members: [] };
+
+    const snapSelf = socialDb.players && socialDb.players[String(pid)];
+    const hintedGid = safeInt(
+      (p && p.guildId) ?? (p && p.state && p.state.social && p.state.social.guildId) ?? (snapSelf && snapSelf.guildId),
+      0,
+    );
+    const hasMember = (g, id) => g && Array.isArray(g.members)
+      && g.members.some((m) => m && typeof m === "object" && safeInt(m.playerId, 0) === id);
+
+    let guild = null;
+    if (hintedGid > 0 && hasMember(guilds[String(hintedGid)], pid)) {
+      guild = guilds[String(hintedGid)];
+    } else {
+      for (const g of Object.values(guilds)) {
+        if (hasMember(g, pid)) {
+          guild = g;
+          break;
+        }
+      }
+    }
+    if (!guild || !Array.isArray(guild.members)) return { members: [] };
+
+    const toEpochSec = (v) => {
+      const n = Number(v);
+      if (!Number.isFinite(n) || n <= 0) return 0;
+      return n >= 1e12 ? Math.floor(n / 1000) : Math.floor(n);
+    };
+
+    const members = [];
+    for (const m of guild.members) {
+      if (!m || typeof m !== "object") continue;
+      const mpid = safeInt(m.playerId, 0);
+      if (mpid <= 0) continue;
+      const mp = ctx.store && typeof ctx.store.getPlayer === "function"
+        ? ctx.store.getPlayer(mpid)
+        : null;
+      const snap = socialDb.players && socialDb.players[String(mpid)];
+      const mMj = mp && mp.state && mp.state.economy && mp.state.economy.mj;
+      const mScore = mMj
+        ? (safeInt(mMj.guildScore, 0) || safeInt(mMj.playCount, 0) * 10)
+        : 0;
+      const post = Math.max(0, Math.min(255, safeInt(m.post, 0)));
+      const weekVal = Math.max(0, safeInt(m.weekVal, 0));
+      const rawFc = (mp && mp.state && mp.state.core && mp.state.core.f2c)
+        ?? (snap && (snap.fc ?? snap.f2c))
+        ?? 0;
+      members.push({
+        player_id: mpid,
+        name: String((mp && mp.name) || (snap && (snap.name ?? snap.n2a3me)) || `玩家${mpid}`),
+        sex: Math.max(0, Math.min(255, safeInt((mp && mp.sex) ?? (snap && (snap.sex ?? snap.s2e3x)) ?? 1, 1))),
+        lev: Math.max(1, Math.min(65535, safeInt((mp && mp.level) ?? (snap && (snap.level ?? snap.l2e3vel)) ?? 1, 1))),
+        post,
+        enter_time: toEpochSec(m.joinTime),
+        last_logout: toEpochSec((mp && mp.lastLoginAt) ?? (snap && (snap.lastLogin ?? snap.lastLoginAt)) ?? m.joinTime),
+        status: 1,
+        value: Math.max(0, safeInt(m.value, 0)),
+        daily_value: Math.max(0, safeInt(m.dailyValue, 0)),
+        fc: Math.max(0, safeInt(rawFc, 0)),
+        active_lev: Math.max(0, Math.min(255, Math.floor(weekVal / 100))),
+        show: [],
+        officer: post >= 100 ? 1 : 0,
+        score: Math.max(0, mScore),
+      });
+    }
+    return { members };
+  }, "公会成员列表（只读 xkSocialDb.guilds 匹配当前公会成员）");
 
   // 18127 充值补充体力（不接真实支付，本地成功）
   reg(18127, async (ctx) => {

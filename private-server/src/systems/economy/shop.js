@@ -17,6 +17,8 @@ import {
   monthKey,
   isObject,
 } from "./state.js";
+import { ensureCore } from "../core/state.js";
+import { captureBag, pushBagDiff, pushPlayerInfo, baseIdsOf } from "./recruit-common.js";
 
 const PATH = "systems/economy/shop.js";
 const HOUR_SECONDS = 3600;
@@ -424,16 +426,19 @@ export function registerShop(dispatch, api) {
     const freeNum = safeInt(shop.f2r3ee_num, 0);
     if (maxTimes > 0 && safeInt(st.refreshCount, 0) >= maxTimes) return fail("刷新次数已达上限");
     const freeLeft = Math.max(0, freeNum - safeInt(st.refreshCount, 0));
+    let refreshCosts = [];
+    let refreshBefore = null;
     if (freeLeft <= 0) {
       const factor = Math.max(0, safeInt(st.refreshCount, 0) - freeNum);
       const base = parseGoods(shop.l2o3ss);
       const increment = Math.max(0, safeInt(shop.i2n3crement, 0));
-      const costs = base.map((x) => ({
+      refreshCosts = base.map((x) => ({
         base_id: x.base_id,
         num: x.num + increment * factor,
       }));
-      if (costs.length && !canAfford(econ, costs)) return fail("刷新货币不足");
-      if (costs.length) payCosts(econ, costs);
+      if (refreshCosts.length && !canAfford(econ, refreshCosts)) return fail("刷新货币不足");
+      refreshBefore = captureBag(ensureCore(ctx.player, ctx.config).core, baseIdsOf(refreshCosts));
+      if (refreshCosts.length) payCosts(econ, refreshCosts);
     }
     const old = (Array.isArray(st.randomItems) ? st.randomItems : []).map((x) => safeInt(x.i2d, 0));
     st.refreshCount = safeInt(st.refreshCount, 0) + 1;
@@ -443,6 +448,10 @@ export function registerShop(dispatch, api) {
     st.lastRefreshAt = Math.floor(ctx.now / 1000);
     st.nextRefreshAt = st.lastRefreshAt + Math.max(1, safeInt(shop.r2e3fresh_time, 1)) * HOUR_SECONDS;
     save(ctx);
+    if (refreshCosts.length) {
+      pushPlayerInfo(ctx);
+      pushBagDiff(ctx, refreshBefore, baseIdsOf(refreshCosts));
+    }
     // 客户端 21202 没有回包 handler；刷新结果通过 21201 + 移除旧随机商品的 21207 推送。
     const detail = shopDetail(ctx, api, econ, shopId);
     ctx.send(21201, detail);
@@ -498,11 +507,15 @@ export function registerShop(dispatch, api) {
     const unit = parseGoods(item.cfg.l2o3ss);
     const costs = payCost(unit.map((x) => ({ base_id: x.base_id, num: x.num * qty })));
     if (costs.length && !canAfford(econ, costs)) return fail("货币不足");
-    if (costs.length && !payCosts(econ, costs)) return fail("货币扣除失败");
     const grant = safeInt(item.cfg.n2u3m, 0) * qty;
+    const affected = [...baseIdsOf(costs), ...(grant ? [safeInt(item.cfg.b2a3se_id, 0)] : [])];
+    const before = captureBag(ensureCore(ctx.player, ctx.config).core, affected);
+    if (costs.length && !payCosts(econ, costs)) return fail("货币扣除失败");
     if (grant) addItem(econ, item.cfg.b2a3se_id, grant);
     addItemCount(st, item, p, qty);
     save(ctx);
+    pushPlayerInfo(ctx);
+    pushBagDiff(ctx, before, affected);
     const after = currentItemCount(st, item, p);
     ctx.send(21204, {
       s2h3op_id: shopId,
