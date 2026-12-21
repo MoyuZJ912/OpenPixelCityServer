@@ -18,7 +18,6 @@ import {
 import { loadConfigs } from "../../src/config/index.js";
 import { createStore } from "../../src/storage/index.js";
 import { createDispatcher, defaultForFields } from "../../src/systems/dispatch.js";
-import { registerAll } from "../../src/systems/index.js";
 import core from "../../src/systems/core/index.js";
 import battle from "../../src/systems/battle/index.js";
 import social from "../../src/systems/social/index.js";
@@ -408,10 +407,12 @@ test("barrier, dragon soul & henshin lottery (12570..12572, 12601..12605, 12711)
   const wexp = await call(env, player, 12603, { i2t3em: [{ b2a3se_id: 20110101, n2u3m: 600 }] });
   assert.equal(wexp.c2o3de, 1);
   assert.equal(wexp.n2e3w_wake_level, 1);
-  // Set hero level/star for 12604 & 12605
+  // Set hero level/star for 12604 & 12605 (apply to all starter heroes since initHero2V1 grants 2)
   const live = env.store.getPlayer(player.id);
-  live.state.core.heroes.list[0].l2e3vel = 50;
-  live.state.core.heroes.list[0].s2t3ar = 5;
+  for (const h of live.state.core.heroes.list) {
+    h.l2e3vel = 50;
+    h.s2t3ar = 5;
+  }
   env.store.savePlayer(live);
   assert.equal((await call(env, player, 12604)).c2o3de, 1);
   assert.equal((await call(env, player, 12605)).c2o3de, 1);

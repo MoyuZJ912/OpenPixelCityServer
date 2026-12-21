@@ -1,7 +1,18 @@
 // systems/core · 玩家信息/主城/资料/装扮
 import {
-  ensureCore, toInt, addCurrency, getCurrency, nowSec, readConfig, CURRENCY_NAMES,
+  ensureCore, toInt, addCurrency, getCurrency, nowSec, readConfig, CURRENCY_NAMES, syncPlayerFc,
 } from "./state.js";
+
+function effectiveProsperity(player, cur) {
+  const fromCur = Math.max(0, toInt(cur.prosperity, 0));
+  const list = player && player.state && player.state.battle && player.state.battle.city &&
+    Array.isArray(player.state.battle.city.buildings) ? player.state.battle.city.buildings : [];
+  let fromBuildings = 0;
+  for (const b of list) {
+    if (b && toInt(b.state, 0) >= 8) fromBuildings += Math.max(0, toInt(b.prosperity, 0));
+  }
+  return Math.max(fromCur, fromBuildings);
+}
 
 function coreOf(ctx) {
   const r = ensureCore(ctx.player, ctx.config);
@@ -31,12 +42,17 @@ export function playerInfo(ctx) {
   const r = needPlayer(ctx);
   if (!r) return null;
   const { core, changed } = r;
-  if (changed) saveIf(ctx, changed);
+  const fcSync = syncPlayerFc(core, ctx.config);
+  if (changed || fcSync.changed) saveIf(ctx, true);
   const p = ctx.player;
   const cur = core.currency;
   const profile = core.profile;
   const account = ctx.account || {};
   const uidNum = /^\d+$/.test(String(account.uid || "")) ? Number(account.uid) : 0;
+  const social = p.state?.social || {};
+  const guildId = toInt(social.guildId, 0);
+  const guildName = String(social.guildName || core.guildName || "");
+  const guildPost = toInt(social.guildPost, 0);
   const out = {
     p2l3ayer_id: p.id,
     n2a3me: p.name,
@@ -45,11 +61,11 @@ export function playerInfo(ctx) {
     s2r3v_uid: uidNum,
     s2r3v_id: toInt(core.serverId, 1),
     r2e3g_pf: String(account.channel || account.pf || ""),
-    f2c: toInt(core.f2c, 0),
-    m2a3x_fc: toInt(core.maxFc, 0),
-    g2u3ild_id: "0~0",
-    g2u3ild_name: String(core.guildName || ""),
-    g2u3ild_post: 0,
+    f2c: fcSync.f2c,
+    m2a3x_fc: fcSync.maxFc,
+    g2u3ild_id: guildId > 0 ? `0~${guildId}` : "0~0",
+    g2u3ild_name: guildName,
+    g2u3ild_post: guildPost,
     g2o3ld: toInt(cur.g2o3ld, 0),
     c2o3in: toInt(cur.c2o3in, 0),
     e2x3p: toInt(cur.e2x3p, 0),
@@ -72,7 +88,7 @@ export function playerInfo(ctx) {
     v2i3p_lev: toInt(core.vipLev, 0),
     v2i3p_exp: toInt(core.vipExp, 0),
     s2t3ar_coin: toInt(cur.s2t3ar_coin, 0),
-    o2f3ficer: 0,
+    o2f3ficer: Math.max(1, toInt(p?.state?.economy?.officer?.level, 1)),
     w2a3r_gain: toInt(cur.w2a3r_gain, 0),
     s2t3rategy: toInt(cur.s2t3rategy, 0),
     s2i3lk_bag: toInt(cur.s2i3lk_bag, 0),
@@ -93,7 +109,7 @@ export function playerInfo(ctx) {
     u2n3ion_coin: toInt(cur.u2n3ion_coin, 0),
     sworn_team_id: "0~0",
     wood: toInt(cur.wood, 0),
-    prosperity: toInt(cur.prosperity, 0),
+    prosperity: effectiveProsperity(p, cur),
     city_exp: toInt(cur.city_exp, 0),
     arena_guard_coin2: toInt(cur.arena_guard_coin2, 0),
     is_sp_ban: 0,
@@ -141,14 +157,15 @@ export function profileInfo(ctx) {
   const { core } = r;
   const profile = core.profile;
   const heroes = core.heroes.list;
+  const social = ctx.player.state?.social || {};
   return {
     s2r3v_id: toInt(core.serverId, 1),
     l2e3v: toInt(ctx.player.level, 1),
     t2i3tle_id: toInt(profile.titleId, 0),
     i2c3on_id: String(profile.iconId ?? "0"),
     f2r3ame_id: toInt(profile.frameId, 0),
-    v2i3p: 0,
-    g2u3ild_name: String(core.guildName || ""),
+    v2i3p: toInt(core.vipLev, 0),
+    g2u3ild_name: String(social.guildName || core.guildName || ""),
     c2a3mp: Array.isArray(profile.camp) ? profile.camp.map((c) => ({ p2o3s: toInt(c.p2o3s, 0), h2e3ro_id: toInt(c.h2e3ro_id, 0) })) : [],
     r2e3name_num: toInt(core.renameCount, 0),
     m2e3rge_num: 0,
@@ -210,12 +227,22 @@ export function figureList(ctx) {
   };
 }
 
+function parseNonNegInt(raw) {
+  if (raw === undefined || raw === null || raw === "") return null;
+  if (typeof raw === "number") return Number.isInteger(raw) && raw >= 0 ? raw : null;
+  if (typeof raw === "bigint") return raw >= 0n ? Number(raw) : null;
+  const s = String(raw).trim();
+  if (!/^\d+$/.test(s)) return null;
+  const n = Number(s);
+  return Number.isSafeInteger(n) && n >= 0 ? n : null;
+}
+
 // 11706 切换形象
 export function setFigure(ctx) {
   const r = needPlayer(ctx);
   if (!r) return { c2o3de: 0, m2s3g: "未进入角色", f2i3gure_id: 0 };
-  const id = toInt(ctx.data.f2i3gure_id, 0);
-  if (id <= 0) return { c2o3de: 0, m2s3g: "形象不存在", f2i3gure_id: 0 };
+  const id = parseNonNegInt(ctx.data.f2i3gure_id);
+  if (id === null || id <= 0) return { c2o3de: 0, m2s3g: "形象不存在", f2i3gure_id: 0 };
   r.core.profile.figureId = id;
   const set = new Set((r.core.profile.ownedFigures || []).map((x) => toInt(x, 0)));
   if (!set.has(id)) r.core.profile.ownedFigures = [...set, id];
@@ -241,8 +268,9 @@ export function iconList(ctx) {
 export function setIcon(ctx) {
   const r = needPlayer(ctx);
   if (!r) return { c2o3de: 0, m2s3g: "未进入角色", i2c3on_id: "0" };
-  const id = String(ctx.data.i2c3on_id ?? "").trim();
-  if (!id) return { c2o3de: 0, m2s3g: "头像不存在", i2c3on_id: "0" };
+  const raw = String(ctx.data.i2c3on_id ?? "").trim();
+  if (!/^\d+$/.test(raw)) return { c2o3de: 0, m2s3g: "头像不存在", i2c3on_id: "0" };
+  const id = raw;
   r.core.profile.iconId = id;
   const set = new Set((r.core.profile.ownedIcons || []).map((x) => String(x)));
   if (!set.has(id)) r.core.profile.ownedIcons = [...set, id];
@@ -274,8 +302,8 @@ export function frameList(ctx) {
 export function setFrame(ctx) {
   const r = needPlayer(ctx);
   if (!r) return { c2o3de: 0, m2s3g: "未进入角色", f2r3ame_id: 0 };
-  const id = toInt(ctx.data.f2r3ame_id, 0);
-  if (id < 0) return { c2o3de: 0, m2s3g: "头像框不存在", f2r3ame_id: 0 };
+  const id = parseNonNegInt(ctx.data.f2r3ame_id);
+  if (id === null) return { c2o3de: 0, m2s3g: "头像框不存在", f2r3ame_id: 0 };
   r.core.profile.frameId = id;
   const list = Array.isArray(r.core.profile.ownedFrames) ? r.core.profile.ownedFrames : [];
   if (!list.some((x) => toInt(x.f2r3ame_id, 0) === id)) list.push({ f2r3ame_id: id, t2i3me: nowSec() });
@@ -300,8 +328,8 @@ export function titleList(ctx) {
 export function setTitle(ctx) {
   const r = needPlayer(ctx);
   if (!r) return { c2o3de: 0, m2s3g: "未进入角色", t2i3tle_id: 0 };
-  const id = toInt(ctx.data.t2i3tle_id, 0);
-  if (id < 0) return { c2o3de: 0, m2s3g: "称号不存在", t2i3tle_id: 0 };
+  const id = parseNonNegInt(ctx.data.t2i3tle_id);
+  if (id === null) return { c2o3de: 0, m2s3g: "称号不存在", t2i3tle_id: 0 };
   r.core.profile.titleId = id;
   const list = Array.isArray(r.core.profile.ownedTitles) ? r.core.profile.ownedTitles : [];
   if (!list.some((x) => toInt(x.t2i3tle_id, 0) === id)) list.push({ t2i3tle_id: id, t2i3me: nowSec() });
@@ -326,8 +354,8 @@ export function bubbleList(ctx) {
 export function setBubble(ctx) {
   const r = needPlayer(ctx);
   if (!r) return { c2o3de: 0, m2s3g: "未进入角色", b2u3bble_id: 0 };
-  const id = toInt(ctx.data.b2u3bble_id, 0);
-  if (id < 0) return { c2o3de: 0, m2s3g: "气泡不存在", b2u3bble_id: 0 };
+  const id = parseNonNegInt(ctx.data.b2u3bble_id);
+  if (id === null) return { c2o3de: 0, m2s3g: "气泡不存在", b2u3bble_id: 0 };
   r.core.profile.bubbleId = id;
   const list = Array.isArray(r.core.profile.ownedBubbles) ? r.core.profile.ownedBubbles : [];
   if (!list.some((x) => toInt(x.b2u3bble_id, 0) === id)) list.push({ b2u3bble_id: id, t2i3me: nowSec() });

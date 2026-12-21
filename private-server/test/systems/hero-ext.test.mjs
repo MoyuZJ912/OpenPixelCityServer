@@ -17,7 +17,7 @@ import {
 import { loadConfigs } from "../../src/config/index.js";
 import { createStore } from "../../src/storage/index.js";
 import { createDispatcher, defaultForFields } from "../../src/systems/dispatch.js";
-import { registerAll } from "../../src/systems/index.js";
+import { createScheduler } from "../../src/systems/scheduler.js";
 import core from "../../src/systems/core/index.js";
 import battle from "../../src/systems/battle/index.js";
 import social from "../../src/systems/social/index.js";
@@ -63,7 +63,9 @@ async function openEnv(dataDir, { withAll = true } = {}) {
     }
     for (const id of dispatch.handlers.keys()) preExisting.add(id);
   }
-  const count = await heroExt.register(dispatch, { protocol, store, config, log: () => {} });
+  const scheduler = createScheduler({ tickMs: 60000, log: () => {} });
+  const count = await heroExt.register(dispatch, { protocol, store, config, scheduler, log: () => {} });
+  assert.ok(scheduler.listJobs().includes("core.dailyTaskReset"));
   return { store, dispatch, count, preExisting };
 }
 
@@ -406,12 +408,57 @@ test("jiangxing runes, emaki star-map, clue codex, aura, awaken & hero link", as
   assert.equal((await call(env, p, 12079, { i2d: 1 })).data.c2o3de, 1);
   assert.equal((await call(env, p, 12079, { i2d: 1 })).data.c2o3de, 0);
 
-  // Lineup aura 12080 (6 same realm => 6)
+  // Lineup aura 12080 (per h4e5ro_cfg[7]: 6->6, 3+3->3, 2+2+2->1, 3+2->2, 2+1+1->0)
   const aura = (await call(env, p, 12080, {
     f2l3ag: 1,
     l2i3st: Array.from({ length: 6 }, () => ({ b2a3se_id: 101010, s2t3ar: 5 })),
   })).data;
   assert.equal(aura.i2d, 6);
+  const aura32 = (await call(env, p, 12080, {
+    f2l3ag: 1,
+    l2i3st: [
+      { b2a3se_id: 101010, s2t3ar: 5 },
+      { b2a3se_id: 101010, s2t3ar: 5 },
+      { b2a3se_id: 101010, s2t3ar: 5 },
+      { b2a3se_id: 201010, s2t3ar: 5 },
+      { b2a3se_id: 201010, s2t3ar: 5 },
+    ],
+  })).data;
+  assert.equal(aura32.i2d, 2);
+  const aura211 = (await call(env, p, 12080, {
+    f2l3ag: 1,
+    l2i3st: [
+      { b2a3se_id: 101010, s2t3ar: 5 },
+      { b2a3se_id: 101010, s2t3ar: 5 },
+      { b2a3se_id: 201010, s2t3ar: 5 },
+      { b2a3se_id: 301010, s2t3ar: 5 },
+    ],
+  })).data;
+  assert.equal(aura211.i2d, 0);
+  const aura33 = (await call(env, p, 12080, {
+    f2l3ag: 1,
+    l2i3st: [
+      { b2a3se_id: 101010, s2t3ar: 5 },
+      { b2a3se_id: 101010, s2t3ar: 5 },
+      { b2a3se_id: 101010, s2t3ar: 5 },
+      { b2a3se_id: 201010, s2t3ar: 5 },
+      { b2a3se_id: 201010, s2t3ar: 5 },
+      { b2a3se_id: 201010, s2t3ar: 5 },
+    ],
+  })).data;
+  assert.equal(aura33.i2d, 3);
+  const aura222 = (await call(env, p, 12080, {
+    f2l3ag: 1,
+    l2i3st: [
+      { b2a3se_id: 101010, s2t3ar: 5 },
+      { b2a3se_id: 101010, s2t3ar: 5 },
+      { b2a3se_id: 201010, s2t3ar: 5 },
+      { b2a3se_id: 201010, s2t3ar: 5 },
+      { b2a3se_id: 301010, s2t3ar: 5 },
+      { b2a3se_id: 301010, s2t3ar: 5 },
+    ],
+  })).data;
+  assert.equal(aura222.i2d, 1);
 
   // Awaken 12081 gate on low-star h2 vs success on 16-star h1
   assert.equal((await call(env, p, 12081, { i2d: h2.i2d, c2l3ass: 1 })).data.c2o3de, 0);

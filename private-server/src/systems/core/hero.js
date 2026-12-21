@@ -4,6 +4,9 @@ import {
   removeBagItem, addBagItem, parseGain, consumeRewards, addCurrency, getCurrency,
   readConfig, nowSec,
 } from "./state.js";
+import { playerInfo } from "./player.js";
+import { syncGuideTriggers } from "../guide-engine.js";
+import { captureBag, pushBagDiff, baseIdsOf } from "../economy/recruit-common.js";
 
 function need(ctx) {
   if (!ctx.player) return null;
@@ -60,6 +63,56 @@ function maxExpForLevel(level, config) {
   return row ? toInt(row.e2x3p, 0) : Math.max(100, level * 100);
 }
 
+function heroLevelCostRow(hero, level, config) {
+  const tbl = readConfig(config, "h4e5ro_cfg")?.["3"];
+  if (!tbl || typeof tbl !== "object") return null;
+  const career = Math.max(1, toInt(hero && hero.c2a3reer, 1));
+  return tbl[String(career * 10000 + level)] || tbl[String(10000 + level)] || null;
+}
+
+function heroLevelUpCosts(hero, level, config) {
+  const row = heroLevelCostRow(hero, level, config);
+  if (row) return parseGain(String(row.l2o3ss || ""));
+  // 仅当 h4e5ro_cfg[3] 缺失时回退到旧逻辑，避免测试环境缺表崩溃。
+  const exp = maxExpForLevel(level, config);
+  return exp > 0 ? [{ id: 3, num: exp }] : [];
+}
+
+function heroMaxLevel(config) {
+  const tbl = readConfig(config, "h4e5ro_cfg")?.["3"];
+  if (!tbl || typeof tbl !== "object") return 1000;
+  let max = 1000;
+  for (const row of Object.values(tbl)) {
+    const lv = toInt(row && row.l2e3v, 0);
+    if (lv > max) max = lv;
+  }
+  return max;
+}
+
+function pushHeroUpdate(ctx, heroes, flag = 2) {
+  if (!ctx || typeof ctx.send !== "function") return;
+  const list = (Array.isArray(heroes) ? heroes : [heroes]).filter(Boolean);
+  if (!list.length) return;
+  try {
+    ctx.send(12002, {
+      f2l3ag: flag,
+      l2i3st: list.map((h) => heroView(h, ctx.config)),
+    });
+  } catch {
+    // 推送失败不影响主流程
+  }
+}
+
+function pushPlayerInfo(ctx) {
+  if (!ctx || typeof ctx.send !== "function") return;
+  try {
+    const info = playerInfo(ctx);
+    if (info) ctx.send(11101, info);
+  } catch {
+    // 推送失败不影响主流程
+  }
+}
+
 function initHeroGridCount(config) {
   const tbl = readConfig(config, "h4e5ro_cfg")?.["1"];
   if (tbl && typeof tbl === "object") {
@@ -97,7 +150,7 @@ export function heroDetail(ctx) {
   return heroView(hero, ctx.config);
 }
 
-// 12003 英雄升级（消耗玩家英雄经验货币 h2e3ro_exp，c2o3unt = 升几级）
+// 12003 英雄升级（按 h4e5ro_cfg[3] 消耗 h2e3ro_exp=3 与 c2o3in=2，c2o3unt = 升几级）
 export function heroLevelUp(ctx) {
   const r = need(ctx);
   if (!r) return { c2o3de: 0, m2s3g: "未进入角色", i2d: 0 };
@@ -106,21 +159,37 @@ export function heroLevelUp(ctx) {
   if (!hero) return { c2o3de: 0, m2s3g: "英雄不存在", i2d: toInt(ctx.data.i2d, 0) };
   let levels = toInt(ctx.data.c2o3unt, 1);
   if (levels <= 0) levels = 1;
-  levels = Math.min(levels, 1000);
+  const maxLev = heroMaxLevel(ctx.config);
+  levels = Math.min(levels, maxLev);
   let gained = 0;
+  let lastFail = "英雄经验或金币不足";
   for (let i = 0; i < levels; i++) {
-    if (toInt(hero.l2e3vel, 1) >= 1000) break;
-    const cost = maxExpForLevel(toInt(hero.l2e3vel, 1), ctx.config);
-    if (cost <= 0) break;
-    if (getCurrency(core, "h2e3ro_exp") < cost) break;
-    consumeRewards(core, [{ id: 3, num: cost }], ctx.config);
-    hero.l2e3vel = toInt(hero.l2e3vel, 1) + 1;
+    const curLev = toInt(hero.l2e3vel, 1);
+    if (curLev >= maxLev) {
+      lastFail = "英雄已达最高等级";
+      break;
+    }
+    const costs = heroLevelUpCosts(hero, curLev, ctx.config);
+    if (costs.length === 0) break;
+    if (!consumeCheckOnly(core, costs)) {
+      lastFail = "英雄经验或金币不足";
+      break;
+    }
+    consumeRewards(core, costs, ctx.config);
+    hero.l2e3vel = curLev + 1;
     gained++;
   }
-  if (gained <= 0) return { c2o3de: 0, m2s3g: "英雄经验不足", i2d: toInt(hero.i2d, 0) };
+  if (gained <= 0) return { c2o3de: 0, m2s3g: lastFail, i2d: toInt(hero.i2d, 0) };
   hero.f2c = heroPower(hero, ctx.config);
   save(ctx, true);
+  pushHeroUpdate(ctx, hero, 2);
+  pushPlayerInfo(ctx);
+  try { syncGuideTriggers(ctx); } catch { /* ignore */ }
   return { c2o3de: 1, m2s3g: "升级成功", i2d: toInt(hero.i2d, 0) };
+}
+
+function starCostId(entry) {
+  return toInt(entry && typeof entry === "object" ? entry.c2o3st_id : entry, 0);
 }
 
 // 12012 英雄升星（s2t3ar_list:[{i2d,u2p3_star,c2o3st_ids}]）
@@ -130,6 +199,7 @@ export function heroStarUp(ctx) {
   const { core } = r;
   const list = Array.isArray(ctx.data.s2t3ar_list) ? ctx.data.s2t3ar_list : [];
   if (list.length === 0) return { c2o3de: 0, m2s3g: "缺少英雄", i2t3em_gain: [], h2e3ro_ids: [] };
+  const allCostIds = [];
   // 先验证
   for (const row of list) {
     const hero = findHero(core, row.i2d);
@@ -140,23 +210,32 @@ export function heroStarUp(ctx) {
       return { c2o3de: 0, m2s3g: "星级已达上限", i2t3em_gain: [], h2e3ro_ids: [] };
     }
     const costs = Array.isArray(row.c2o3st_ids) ? row.c2o3st_ids : [];
-    const rewards = costs.map((x) => ({ id: toInt(x, 0), num: 1 }));
+    const rewards = costs.map((x) => ({ id: starCostId(x), num: 1 }));
     if (rewards.length && !consumeCheckOnly(core, rewards)) {
       return { c2o3de: 0, m2s3g: "升星材料不足", i2t3em_gain: [], h2e3ro_ids: [] };
     }
+    for (const rw of rewards) if (rw.id > 0) allCostIds.push(rw.id);
   }
+  const before = captureBag(core, allCostIds);
   // 再执行（逐条验证已通过）
   const heroIds = [];
+  const updated = [];
   for (const row of list) {
     const hero = findHero(core, row.i2d);
     const up = toInt(row.u2p3_star, 0);
     const costs = Array.isArray(row.c2o3st_ids) ? row.c2o3st_ids : [];
-    if (costs.length) consumeRewards(core, costs.map((x) => ({ id: toInt(x, 0), num: 1 })), ctx.config);
+    if (costs.length) consumeRewards(core, costs.map((x) => ({ id: starCostId(x), num: 1 })), ctx.config);
     hero.s2t3ar = toInt(hero.s2t3ar, 1) + up;
     hero.f2c = heroPower(hero, ctx.config);
     heroIds.push({ h2e3ro_id: toInt(hero.i2d, 0) });
+    updated.push(hero);
   }
   save(ctx, true);
+  pushHeroUpdate(ctx, updated, 2);
+  if (allCostIds.length) {
+    pushPlayerInfo(ctx);
+    pushBagDiff(ctx, before, allCostIds);
+  }
   return { c2o3de: 1, m2s3g: "升星成功", i2t3em_gain: [], h2e3ro_ids: heroIds };
 }
 
@@ -191,33 +270,41 @@ function equipEntry(hero, pos) {
   return list.find((e) => toInt(e.p2o3s, 0) === toInt(pos, 0)) || null;
 }
 
-// 12031 装备升级（type=0/1 均按消耗升级处理）
+// 12031 装备升级（c1tos2: {h2e3ro_id, p2o3s, t2y3pe}，兼容旧测试字段名）
 export function equipLevelUp(ctx) {
   const r = need(ctx);
   if (!r) return { h2e3ro_id: 0, p2o3s: 0, l2e3vel: 0, r2e3s: 0, m2s3g: "未进入角色" };
   const { core } = r;
-  const hero = findHero(core, ctx.data.hero_id);
-  const pos = toInt(ctx.data.pos, 0);
-  if (!hero) return { h2e3ro_id: toInt(ctx.data.hero_id, 0), p2o3s: pos, l2e3vel: 0, r2e3s: 0, m2s3g: "英雄不存在" };
+  const heroId = toInt(ctx.data.h2e3ro_id ?? ctx.data.hero_id, 0);
+  const pos = toInt(ctx.data.p2o3s ?? ctx.data.pos, 0);
+  const hero = findHero(core, heroId);
+  if (!hero) return { h2e3ro_id: heroId, p2o3s: pos, l2e3vel: 0, r2e3s: 0, m2s3g: "英雄不存在" };
   const eq = equipEntry(hero, pos);
   if (!eq) return { h2e3ro_id: toInt(hero.i2d, 0), p2o3s: pos, l2e3vel: 0, r2e3s: 0, m2s3g: "该位置未穿戴装备" };
   const curLevel = toInt(eq.p2o3s_level, 1);
   const cfg = readConfig(ctx.config, "h4e5ro_equip_cfg");
   const maxLev = cfg && cfg["1"] ? Math.max(...Object.values(cfg["1"]).filter((x) => x && x.k2e3y === "max_lev").map((x) => toInt(x.v2a3l, 1000)), 1000) : 1000;
   if (curLevel >= maxLev) return { h2e3ro_id: toInt(hero.i2d, 0), p2o3s: pos, l2e3vel: curLevel, r2e3s: 0, m2s3g: "装备等级已满" };
+  const ruleId = toInt(cfg && cfg["2"] && cfg["2"][String(pos)] && cfg["2"][String(pos)].r2u3le_id, 0);
   let costStr = "";
   if (cfg && cfg["3"]) {
-    for (const row of Object.values(cfg["3"])) {
-      if (row && toInt(row.l2e3vel, -1) === curLevel) { costStr = String(row.c2o3st || ""); break; }
-    }
+    const rows = Object.values(cfg["3"]);
+    const hit = (ruleId > 0 && rows.find((x) => x && toInt(x.r2u3le_id, 0) === ruleId && toInt(x.l2e3vel, -1) === curLevel))
+      || rows.find((x) => x && toInt(x.l2e3vel, -1) === curLevel);
+    if (hit) costStr = String(hit.c2o3st || "");
   }
   const costs = parseGain(costStr);
+  const affected = costs.map((c) => toInt(c.id, 0)).filter((id) => id > 0);
+  const before = captureBag(core, affected);
   if (costs.length && !consumeRewards(core, costs, ctx.config)) {
     return { h2e3ro_id: toInt(hero.i2d, 0), p2o3s: pos, l2e3vel: curLevel, r2e3s: 0, m2s3g: "装备升级材料不足" };
   }
   eq.p2o3s_level = curLevel + 1;
   hero.f2c = heroPower(hero, ctx.config);
   save(ctx, true);
+  pushHeroUpdate(ctx, hero, 2);
+  pushPlayerInfo(ctx);
+  if (affected.length) pushBagDiff(ctx, before, affected);
   return { h2e3ro_id: toInt(hero.i2d, 0), p2o3s: pos, l2e3vel: eq.p2o3s_level, r2e3s: 1, m2s3g: "升级成功" };
 }
 
@@ -235,25 +322,30 @@ function kindIsEquipment(base, config) {
   return cls === 5 || cls === 33 || cls === 34;
 }
 
-// 12032 穿戴装备：{hero_id, pos, item_id}
+// 12032 穿戴装备（c1tos2: {h2e3ro_id, p2o3s, i2t3em_id}，兼容旧测试字段名）
 export function equipItem(ctx) {
   const r = need(ctx);
   if (!r) return { h2e3ro_id: 0, p2o3s: 0, i2t3em_id: 0, r2e3s: 0, m2s3g: "未进入角色" };
   const { core } = r;
-  const hero = findHero(core, ctx.data.hero_id);
+  const heroId = toInt(ctx.data.h2e3ro_id ?? ctx.data.hero_id, 0);
+  const reqPos = toInt(ctx.data.p2o3s ?? ctx.data.pos, 0);
+  const hero = findHero(core, heroId);
   const uid = toInt(ctx.data.i2t3em_id, 0);
-  if (!hero) return { h2e3ro_id: toInt(ctx.data.hero_id, 0), p2o3s: toInt(ctx.data.pos, 0), i2t3em_id: uid, r2e3s: 0, m2s3g: "英雄不存在" };
+  if (!hero) return { h2e3ro_id: heroId, p2o3s: reqPos, i2t3em_id: uid, r2e3s: 0, m2s3g: "英雄不存在" };
   const item = findBagItem(core, uid);
-  if (!item) return { h2e3ro_id: toInt(hero.i2d, 0), p2o3s: toInt(ctx.data.pos, 0), i2t3em_id: uid, r2e3s: 0, m2s3g: "装备不存在" };
+  if (!item) return { h2e3ro_id: toInt(hero.i2d, 0), p2o3s: reqPos, i2t3em_id: uid, r2e3s: 0, m2s3g: "装备不存在" };
   const base = toInt(item.b2a3se_id, 0);
   if (!kindIsEquipment(base, ctx.config)) {
-    return { h2e3ro_id: toInt(hero.i2d, 0), p2o3s: toInt(ctx.data.pos, 0), i2t3em_id: uid, r2e3s: 0, m2s3g: "该物品不是装备" };
+    return { h2e3ro_id: toInt(hero.i2d, 0), p2o3s: reqPos, i2t3em_id: uid, r2e3s: 0, m2s3g: "该物品不是装备" };
   }
-  if (toInt(item.n2u3m, 0) < 1) return { h2e3ro_id: toInt(hero.i2d, 0), p2o3s: toInt(ctx.data.pos, 0), i2t3em_id: uid, r2e3s: 0, m2s3g: "装备数量不足" };
-  const pos = equipPosForItem(base, ctx.config, ctx.data.pos);
+  if (toInt(item.n2u3m, 0) < 1) return { h2e3ro_id: toInt(hero.i2d, 0), p2o3s: reqPos, i2t3em_id: uid, r2e3s: 0, m2s3g: "装备数量不足" };
+  const pos = equipPosForItem(base, ctx.config, reqPos);
   if (pos <= 0) return { h2e3ro_id: toInt(hero.i2d, 0), p2o3s: 0, i2t3em_id: uid, r2e3s: 0, m2s3g: "装备部位错误" };
   const list = Array.isArray(hero.e2q3uip_list) ? hero.e2q3uip_list : (hero.e2q3uip_list = []);
   const oldIdx = list.findIndex((e) => toInt(e.p2o3s, 0) === pos);
+  const affected = [base];
+  if (oldIdx >= 0) affected.push(toInt(list[oldIdx].b2a3se_id, 0));
+  const before = captureBag(core, affected);
   if (oldIdx >= 0) {
     const old = list[oldIdx];
     addBagItem(core, toInt(old.b2a3se_id, 0), 1, ctx.config, { forceNew: true, allowOverflow: true });
@@ -261,25 +353,34 @@ export function equipItem(ctx) {
   }
   removeBagItem(core, uid, 1);
   list.push({ i2d: uid, b2a3se_id: base, p2o3s: pos, e2x3attr: [], p2o3s_level: 1 });
+  hero.f2c = heroPower(hero, ctx.config);
   save(ctx, true);
+  pushHeroUpdate(ctx, hero, 2);
+  pushBagDiff(ctx, before, affected);
   return { h2e3ro_id: toInt(hero.i2d, 0), p2o3s: pos, i2t3em_id: uid, r2e3s: 1, m2s3g: "穿戴成功" };
 }
 
-// 12033 卸下装备：{hero_id, pos}
+// 12033 卸下装备（c1tos2: {h2e3ro_id, p2o3s}，兼容旧测试字段名）
 export function unequipItem(ctx) {
   const r = need(ctx);
   if (!r) return { h2e3ro_id: 0, p2o3s: 0, r2e3s: 0, m2s3g: "未进入角色" };
   const { core } = r;
-  const hero = findHero(core, ctx.data.hero_id);
-  const pos = toInt(ctx.data.pos, 0);
-  if (!hero) return { h2e3ro_id: toInt(ctx.data.hero_id, 0), p2o3s: pos, r2e3s: 0, m2s3g: "英雄不存在" };
+  const heroId = toInt(ctx.data.h2e3ro_id ?? ctx.data.hero_id, 0);
+  const pos = toInt(ctx.data.p2o3s ?? ctx.data.pos, 0);
+  const hero = findHero(core, heroId);
+  if (!hero) return { h2e3ro_id: heroId, p2o3s: pos, r2e3s: 0, m2s3g: "英雄不存在" };
   const list = Array.isArray(hero.e2q3uip_list) ? hero.e2q3uip_list : (hero.e2q3uip_list = []);
   const idx = list.findIndex((e) => toInt(e.p2o3s, 0) === pos);
   if (idx < 0) return { h2e3ro_id: toInt(hero.i2d, 0), p2o3s: pos, r2e3s: 0, m2s3g: "该位置没有装备" };
   const eq = list[idx];
+  const base = toInt(eq.b2a3se_id, 0);
+  const before = captureBag(core, [base]);
   list.splice(idx, 1);
-  addBagItem(core, toInt(eq.b2a3se_id, 0), 1, ctx.config, { forceNew: true, allowOverflow: true });
+  addBagItem(core, base, 1, ctx.config, { forceNew: true, allowOverflow: true });
+  hero.f2c = heroPower(hero, ctx.config);
   save(ctx, true);
+  pushHeroUpdate(ctx, hero, 2);
+  pushBagDiff(ctx, before, [base]);
   return { h2e3ro_id: toInt(hero.i2d, 0), p2o3s: pos, r2e3s: 1, m2s3g: "卸下成功" };
 }
 
@@ -300,29 +401,43 @@ export function swapEquip(ctx) {
   const eb = ib >= 0 ? lb.splice(ib, 1)[0] : null;
   if (ea) { ea.p2o3s = pos; lb.push(ea); }
   if (eb) { eb.p2o3s = pos; la.push(eb); }
+  a.f2c = heroPower(a, ctx.config);
+  b.f2c = heroPower(b, ctx.config);
   save(ctx, true);
+  pushHeroUpdate(ctx, [a, b], 2);
   return { w2e3ar_hero_id: toInt(a.i2d, 0), r2o3b_hero_id: toInt(b.i2d, 0), p2o3s: pos, r2e3s: 1, m2s3g: "交换成功" };
 }
 
-// 12040 批量穿装备：{hero_id, pos_list:[{pos,item_id}]}
+// 12040 批量穿装备（c1tos2: {h2e3ro_id, p2o3s_list:[{p2o3s, i2t3em_id}]}，兼容旧测试字段名）
 export function equipBatch(ctx) {
   const r = need(ctx);
   if (!r) return { h2e3ro_id: 0, r2e3s: 0, m2s3g: "未进入角色" };
   const { core } = r;
-  const hero = findHero(core, ctx.data.hero_id);
-  if (!hero) return { h2e3ro_id: toInt(ctx.data.hero_id, 0), r2e3s: 0, m2s3g: "英雄不存在" };
-  const list = Array.isArray(ctx.data.pos_list) ? ctx.data.pos_list : [];
+  const heroId = toInt(ctx.data.h2e3ro_id ?? ctx.data.hero_id, 0);
+  const hero = findHero(core, heroId);
+  if (!hero) return { h2e3ro_id: heroId, r2e3s: 0, m2s3g: "英雄不存在" };
+  const rawList = ctx.data.p2o3s_list ?? ctx.data.pos_list;
+  const list = Array.isArray(rawList) ? rawList : [];
   if (list.length === 0) return { h2e3ro_id: toInt(hero.i2d, 0), r2e3s: 0, m2s3g: "缺少装备" };
   const prepared = [];
   for (const row of list) {
-    const pos = toInt(row.pos, 0);
-    const item = findBagItem(core, row.i2t3em_id);
+    const item = findBagItem(core, row && row.i2t3em_id);
     if (!item || !kindIsEquipment(toInt(item.b2a3se_id, 0), ctx.config)) {
       return { h2e3ro_id: toInt(hero.i2d, 0), r2e3s: 0, m2s3g: "存在无效装备" };
     }
+    const base = toInt(item.b2a3se_id, 0);
+    const pos = equipPosForItem(base, ctx.config, row.p2o3s ?? row.pos);
+    if (pos <= 0) return { h2e3ro_id: toInt(hero.i2d, 0), r2e3s: 0, m2s3g: "装备部位错误" };
     prepared.push({ pos, item });
   }
   const equips = Array.isArray(hero.e2q3uip_list) ? hero.e2q3uip_list : (hero.e2q3uip_list = []);
+  const affected = [];
+  for (const { pos, item } of prepared) {
+    affected.push(toInt(item.b2a3se_id, 0));
+    const old = equips.find((e) => toInt(e.p2o3s, 0) === pos);
+    if (old) affected.push(toInt(old.b2a3se_id, 0));
+  }
+  const before = captureBag(core, affected);
   for (const { pos, item } of prepared) {
     const base = toInt(item.b2a3se_id, 0);
     const oldIdx = equips.findIndex((e) => toInt(e.p2o3s, 0) === pos);
@@ -334,18 +449,21 @@ export function equipBatch(ctx) {
     removeBagItem(core, item.i2d, 1);
     equips.push({ i2d: toInt(item.i2d, 0), b2a3se_id: base, p2o3s: pos, e2x3attr: [], p2o3s_level: 1 });
   }
+  hero.f2c = heroPower(hero, ctx.config);
   save(ctx, true);
+  pushHeroUpdate(ctx, hero, 2);
+  pushBagDiff(ctx, before, affected);
   return { h2e3ro_id: toInt(hero.i2d, 0), r2e3s: 1, m2s3g: "穿戴成功" };
 }
 
 export const HERO_HANDLERS = [
   { id: 12000, fn: heroList, status: "implemented", path: "systems/core/hero.js", note: "英雄列表（真实 state.core.heroes）" },
   { id: 12001, fn: heroDetail, status: "implemented", path: "systems/core/hero.js", note: "单个英雄详情" },
-  { id: 12003, fn: heroLevelUp, status: "implemented", path: "systems/core/hero.js", note: "消耗 h2e3ro_exp 升级英雄，写后可从 12001 读回" },
-  { id: 12012, fn: heroStarUp, status: "partial", path: "systems/core/hero.js", note: "英雄升星；按客户端 c2o3st_ids 扣材料，c2o3st_ids 为空时未按星数表强制扣费" },
-  { id: 12031, fn: equipLevelUp, status: "implemented", path: "systems/core/hero.js", note: "装备升级，消耗 h4e5ro_equip_cfg 配置的等级材料" },
-  { id: 12032, fn: equipItem, status: "implemented", path: "systems/core/hero.js", note: "穿戴装备（背包→英雄）" },
-  { id: 12033, fn: unequipItem, status: "implemented", path: "systems/core/hero.js", note: "卸下装备（英雄→背包）" },
-  { id: 12039, fn: swapEquip, status: "implemented", path: "systems/core/hero.js", note: "两个英雄同部位交换装备" },
-  { id: 12040, fn: equipBatch, status: "implemented", path: "systems/core/hero.js", note: "批量穿戴装备" },
+  { id: 12003, fn: heroLevelUp, status: "implemented", path: "systems/core/hero.js", note: "按 h4e5ro_cfg[3] 消耗 h2e3ro_exp/c2o3in 升级英雄，推 12002/11101 并刷新引导" },
+  { id: 12012, fn: heroStarUp, status: "partial", path: "systems/core/hero.js", note: "英雄升星；按客户端 c2o3st_ids({c2o3st_id}) 扣材料并推 12002/11101/背包变化，c2o3st_ids 为空时未按星数表强制扣费" },
+  { id: 12031, fn: equipLevelUp, status: "implemented", path: "systems/core/hero.js", note: "装备升级（兼容 h2e3ro_id/p2o3s），按 r2u3le_id 查 h4e5ro_equip_cfg[3] 并推 12002/11101/背包变化" },
+  { id: 12032, fn: equipItem, status: "implemented", path: "systems/core/hero.js", note: "穿戴装备（兼容 h2e3ro_id/p2o3s），推 12002/背包变化" },
+  { id: 12033, fn: unequipItem, status: "implemented", path: "systems/core/hero.js", note: "卸下装备（兼容 h2e3ro_id/p2o3s），推 12002/背包变化" },
+  { id: 12039, fn: swapEquip, status: "implemented", path: "systems/core/hero.js", note: "两个英雄同部位交换装备，推 12002" },
+  { id: 12040, fn: equipBatch, status: "implemented", path: "systems/core/hero.js", note: "批量穿戴装备（兼容 h2e3ro_id/p2o3s_list），推 12002/背包变化" },
 ];

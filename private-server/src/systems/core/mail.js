@@ -1,5 +1,9 @@
 // systems/core · 邮件列表/已读/领取附件/删除
-import { ensureCore, toInt, grantRewards, addBagItem } from "./state.js";
+import {
+  ensureCore, toInt, grantRewards, applyPlayerLevelUp, pushPlayerLevelUp, pushRewardTip, addBagItem,
+  bagItemView, bagTypeForBase, CURRENCY_NAMES,
+} from "./state.js";
+import { playerInfo } from "./player.js";
 
 function need(ctx) {
   if (!ctx.player) return null;
@@ -98,6 +102,10 @@ export function claimMail(ctx) {
   const requested = Array.isArray(ctx.data.i2d3s) ? ctx.data.i2d3s : [];
   const out = [];
   let changed = false;
+  let gotPlayerExp = false;
+  let currencyChanged = false;
+  const addedItems = [];
+  const tipRewards = [];
   for (const row of requested) {
     const m = findMail(core, row && row.i2d);
     if (!m) continue;
@@ -107,18 +115,50 @@ export function claimMail(ctx) {
     for (const it of Array.isArray(m.i2t3em) ? m.i2t3em : []) {
       const base = toInt(it.b2a3se_id, 0);
       const num = toInt(it.n2u3m, 0);
-      if (base > 0 && num > 0) addBagItem(core, base, num, ctx.config, { bind: toInt(it.b2i3nd, 1), allowOverflow: true });
+      if (base > 0 && num > 0) {
+        const added = addBagItem(core, base, num, ctx.config, { bind: toInt(it.b2i3nd, 1), allowOverflow: true });
+        if (added) {
+          addedItems.push(added);
+          tipRewards.push({ id: base, num });
+        }
+      }
     }
     // 资产（货币 type = CurrencyId）
     const assets = Array.isArray(m.a2s3sets) ? m.a2s3sets : [];
     const rewards = assets.map((a) => ({ id: toInt(a.t2y3pe, 0), num: toInt(a.v2a3l, 0) }));
-    if (rewards.length) grantRewards(core, rewards, ctx.config);
+    if (rewards.length) {
+      grantRewards(core, rewards, ctx.config);
+      for (const rw of rewards) if (rw.id > 0 && rw.num > 0) tipRewards.push(rw);
+      if (rewards.some((rw) => rw.id === 4 && rw.num > 0)) gotPlayerExp = true;
+      if (rewards.some((rw) => CURRENCY_NAMES[rw.id] && rw.num > 0)) currencyChanged = true;
+    }
     m.c2o3llect_status = 1;
     m.s2t3atus = 1;
     out.push({ i2d: String(m.i2d) });
     changed = true;
   }
+  const lvResult = gotPlayerExp ? applyPlayerLevelUp(ctx.player, core, ctx.config) : null;
   if (changed || r.changed) save(ctx, true);
+  if (changed && typeof ctx.send === "function") {
+    try {
+      const byType = new Map();
+      const seenUid = new Set();
+      for (const it of addedItems) {
+        if (!it || seenUid.has(it.i2d)) continue;
+        seenUid.add(it.i2d);
+        const bt = bagTypeForBase(toInt(it.b2a3se_id, 0), ctx.config);
+        if (!byType.has(bt)) byType.set(bt, []);
+        byType.get(bt).push(bagItemView(it));
+      }
+      for (const [bt, list] of byType) ctx.send(11303, { t2y3pe: bt, l2i3st: list });
+      if (currencyChanged || gotPlayerExp) {
+        const view = playerInfo(ctx);
+        if (view) ctx.send(11101, view);
+      }
+    } catch { /* ignore */ }
+    pushPlayerLevelUp(ctx, lvResult);
+    pushRewardTip(ctx, tipRewards, 1);
+  }
   return { i2d3s: out };
 }
 

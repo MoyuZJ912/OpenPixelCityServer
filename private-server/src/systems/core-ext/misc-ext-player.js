@@ -3,6 +3,7 @@
 import {
   ensureCore,
   toInt,
+  heroPower,
   readConfig,
   parseGain,
   findBagItem,
@@ -15,9 +16,12 @@ import {
   grantRewards,
   consumeCurrency,
   addCurrency,
+  getCurrency,
   bagItemView,
   bagTypeForBase,
 } from "../core/state.js";
+import { calcJxTotalFc } from "./hero-ext-common.js";
+import { ARCH_STATE } from "../core/city-logic.js";
 import {
   bubbleList,
   iconList,
@@ -95,7 +99,36 @@ export function findTargetPlayer(ctx, targetId) {
   return null;
 }
 
-function mapHeroView(h, owner) {
+function mapHeroView(h, owner, heroExt = null, gearState = null) {
+  const jxRunes = heroExt?.jx?.runes || {};
+  const jxList = Array.isArray(h?.j2x3_list)
+    ? h.j2x3_list.map((e) => {
+      const jid = toInt(e?.j2x3_id, 0);
+      const r = jxRunes[String(jid)];
+      return {
+        j2x3_id: jid,
+        p2o3s: toInt(e?.p2o3s, 0),
+        j2x3_star: Math.max(toInt(e?.j2x3_star, 0), toInt(r?.s2t3ar, 0)),
+      };
+    })
+    : [];
+  const gearList = [];
+  if (Array.isArray(h?.g2e3ar_list) && h.g2e3ar_list.length > 0) {
+    for (const g of h.g2e3ar_list) gearList.push(g);
+  } else if (gearState?.gears) {
+    const hid = toInt(h?.i2d, 0);
+    for (const g of Object.values(gearState.gears)) {
+      const hit = (g?.h2e3ro_list || []).find((x) => toInt(x?.h2e3ro_id, 0) === hid);
+      if (hit) {
+        gearList.push({
+          g2e3ar_id: toInt(g.i2d, 0),
+          g2e3ar_pos: toInt(hit.p2o3s, 1),
+          g2e3ar_star: toInt(g.s2t3ar, 0),
+          g2e3ar_lev: toInt(g.l2e3v, 1),
+        });
+      }
+    }
+  }
   return {
     i2d: toInt(h?.i2d, 0),
     b2a3se_id: toInt(h?.b2a3se_id, 0),
@@ -111,14 +144,442 @@ function mapHeroView(h, owner) {
     r2u3ne_list: Array.isArray(h?.r2u3ne_list) ? h.r2u3ne_list : [],
     p2l3ayer_name: String(owner?.name || ""),
     p2l3ayer_id: toNum(owner?.id, 0),
-    j2x3_list: Array.isArray(h?.j2x3_list) ? h.j2x3_list : [],
+    j2x3_list: jxList,
     l2i3nk_id: toInt(h?.l2i3nk_id, 0),
     l2i3nk_weapon: toInt(h?.l2i3nk_weapon, 0),
-    g2e3ar_list: Array.isArray(h?.g2e3ar_list) ? h.g2e3ar_list : [],
+    g2e3ar_list: gearList,
     e2x3tra_attr: Array.isArray(h?.e2x3tra_attr) ? h.e2x3tra_attr : [],
     y2h3_active: toInt(h?.y2h3_active, 0),
     y2h3_level: toInt(h?.y2h3_level, 0),
     y2h3_star: toInt(h?.y2h3_star, 0),
+  };
+}
+
+function sumAttrEntries(list) {
+  let sum = 0;
+  for (const a of list || []) {
+    sum += Math.max(0, toNum(a?.v2a3l ?? a?.v2a3lue ?? a?.v ?? a?.val, 0));
+  }
+  return sum;
+}
+
+function cityProsperityScore(target, core) {
+  const fromCur = getCurrency(core, "prosperity");
+  let fromBuildings = 0;
+  const buildings = target?.state?.battle?.city?.buildings || target?.state?.city?.buildings;
+  if (Array.isArray(buildings)) {
+    for (const b of buildings) {
+      if (toInt(b?.state, 0) >= ARCH_STATE.USE) {
+        fromBuildings += Math.max(0, toInt(b?.prosperity, 0));
+      }
+    }
+  }
+  const prospLv = Math.max(0, toInt(target?.state?.miscExt?.city?.prosperityLv, 0));
+  return {
+    prosperity: Math.max(fromCur, fromBuildings),
+    prosperityLv: prospLv,
+    fc: Math.max(fromCur, fromBuildings) * 2 + prospLv * 500,
+  };
+}
+
+function parseKvAttrMap(obj) {
+  const out = [];
+  if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+    for (const [k, v] of Object.entries(obj)) {
+      const key = toInt(k, 0);
+      const val = toInt(v, 0);
+      if (key > 0 && val > 0) out.push({ k2e3y: key, v2a3l: val });
+    }
+  }
+  return out;
+}
+
+export function computePowerBreakdown(target, config) {
+  const r = ensureCore(target, config);
+  const core = r?.core || {};
+  const state = target?.state || {};
+  const heroExt = state.heroExt && typeof state.heroExt === "object" ? state.heroExt : {};
+  const growthExt = state.growthExt && typeof state.growthExt === "object" ? state.growthExt : {};
+  const army = state.guildwar?.army && typeof state.guildwar.army === "object" ? state.guildwar.army : {};
+  const brief = safePlayerBrief(target);
+
+  // 1) Heroes (and hero-attached equips / runes / awakenings / yinghun)
+  const allHeroes = Array.isArray(core.heroes?.list) ? core.heroes.list : [];
+  const heroes = allHeroes.slice(0, 6);
+  const gearState = growthExt.gear && typeof growthExt.gear === "object" ? growthExt.gear : null;
+  let heroFc = 0;
+  let heroEquipFc = 0;
+  let awakenFc = 0;
+  const awakenList = [];
+  let yhActiveCount = 0;
+  let yhLevelSum = 0;
+
+  for (const h of allHeroes) {
+    const hPow = Math.max(toNum(h?.f2c, 0), heroPower(h, config));
+    heroFc += hPow;
+    for (const eq of Array.isArray(h?.e2q3uip_list) ? h.e2q3uip_list : []) {
+      heroEquipFc += Math.max(1, toInt(eq?.p2o3s_level, 1)) * 120 + sumAttrEntries(eq?.e2x3attr);
+    }
+    const awkArr = Array.isArray(h?.a2w3aken) ? h.a2w3aken : [];
+    if (awkArr.length > 0) {
+      awakenFc += awkArr.length * 800;
+      awakenList.push({
+        h2e3ro_id: toInt(h?.i2d, 0),
+        a2w3aken: awkArr.map((a, idx) => ({
+          a2w3aken_pos: toInt(a?.a2w3aken_pos, idx + 1),
+          a2w3aken_id: toInt(a?.a2w3aken_id ?? a, 0),
+        })),
+      });
+    }
+    if (toInt(h?.y2h3_active, 0) > 0) {
+      yhActiveCount++;
+      yhLevelSum += Math.max(0, toInt(h?.y2h3_level, 0));
+    }
+  }
+  const y2h3_average_lvl = yhActiveCount > 0 ? Math.floor(yhLevelSum / yhActiveCount) : 0;
+
+  // 2) Lord equips (slots 1..12) + equipComb
+  const equipList = [];
+  let lordEquipFc = 0;
+  const lordSlots = heroExt.lordEquips?.slots && typeof heroExt.lordEquips.slots === "object"
+    ? heroExt.lordEquips.slots
+    : {};
+  for (let p = 1; p <= 12; p++) {
+    const slot = lordSlots[String(p)];
+    if (!slot) continue;
+    const baseId = toInt(slot.b2a3se_id, 0);
+    const posLv = toInt(slot.p2o3s_level, 0);
+    const fireBig = toInt(slot.f2i3re_big_level, 0);
+    const fireSmall = toInt(slot.f2i3re_small_level, 0);
+    if (baseId > 0 || posLv > 0 || fireBig > 0 || fireSmall > 0) {
+      const attrs = Array.isArray(slot.e2x3attr) ? slot.e2x3attr : [];
+      equipList.push({
+        p2o3s: p,
+        i2d: toInt(slot.i2d, 0),
+        b2a3se_id: baseId,
+        e2x3attr: attrs,
+        p2o3s_level: posLv,
+      });
+      lordEquipFc += (baseId > 0 ? 300 : 0) + posLv * 150 + (fireBig * 5 + fireSmall) * 100 + sumAttrEntries(attrs);
+    }
+  }
+  const equipCombLev = Math.max(0, toInt(heroExt.equipComb?.lev, 0));
+  const equipFc = heroEquipFc + lordEquipFc + equipCombLev * 200;
+
+  // 3) Hero fashions (power bonus from h4e5ro_fashion_cfg[1] attrs)
+  let fashionFc = 0;
+  const fashions = heroExt.fashions && typeof heroExt.fashions === "object" ? heroExt.fashions : {};
+  const fashionCfg = readConfig(config, "h4e5ro_fashion_cfg")?.["1"] || {};
+  const fashionByIdStar = new Map();
+  for (const row of Object.values(fashionCfg)) {
+    if (!row) continue;
+    const fid = toInt(row.f2a3shion_id, 0);
+    const st = toInt(row.s2t3ar, 0);
+    if (fid > 0) fashionByIdStar.set(`${fid}:${st}`, row);
+  }
+  for (const owned of Object.values(fashions)) {
+    if (!owned || typeof owned !== "object") continue;
+    for (const [fidStr, starVal] of Object.entries(owned)) {
+      const st = toInt(starVal, 0);
+      if (st <= 0) continue;
+      const row = fashionByIdStar.get(`${toInt(fidStr, 0)}:${st}`) || fashionByIdStar.get(`${toInt(fidStr, 0)}:0`);
+      const attrSum = row ? sumAttrEntries(parseKvAttrMap(row.a2t3tr)) : 0;
+      fashionFc += attrSum > 0 ? attrSum : st * 600;
+    }
+  }
+
+  // 4) Jiangxing / Runes
+  const jx = heroExt.jx && typeof heroExt.jx === "object"
+    ? heroExt.jx
+    : { step: 0, lev: 0, runes: {}, colors: {} };
+  const jxFc = calcJxTotalFc(config, { jx });
+
+  // 5) Jade & Guild Tech (from guildwar/army state when present)
+  let jadeFc = 0;
+  const jadeList = [];
+  if (army.jade && typeof army.jade === "object") {
+    for (const [jidStr, posObj] of Object.entries(army.jade)) {
+      if (!posObj || typeof posObj !== "object") continue;
+      const posList = [];
+      for (const [posStr, baseVal] of Object.entries(posObj)) {
+        const baseId = toInt(baseVal, 0);
+        if (baseId <= 0) continue;
+        posList.push({ p2o3s: toInt(posStr, 0), b2a3se_id: baseId });
+        const def = itemConfig(config, baseId);
+        jadeFc += 200 + Math.max(1, toInt(def?.c2o3lor, 3)) * 100 + Math.max(1, toInt(def?.s2t3ar, 1)) * 150;
+      }
+      if (posList.length > 0) jadeList.push({ j2a3de_id: toInt(jidStr, 0), p2o3s_list: posList });
+    }
+  }
+
+  let guildKjFc = 0;
+  const guildKjList = [];
+  if (army.tech?.items && typeof army.tech.items === "object") {
+    for (const [kjStr, rec] of Object.entries(army.tech.items)) {
+      if (!rec || typeof rec !== "object") continue;
+      const step = Math.max(0, toInt(rec.step, 0));
+      const culture = Math.max(0, toInt(rec.culture, 0));
+      const eqmArr = [];
+      if (rec.eqm && typeof rec.eqm === "object") {
+        eqmArr.push({
+          i2d: toInt(rec.eqm.id ?? rec.eqm.i2d, 0),
+          b2a3se_id: toInt(rec.eqm.baseId ?? rec.eqm.b2a3se_id, 0),
+          a2t3tr_list: [],
+        });
+        guildKjFc += 300;
+      }
+      if (step > 0 || culture > 0 || eqmArr.length > 0) {
+        guildKjList.push({ k2j3_id: toInt(kjStr, 0), s2t3ep: step, c2u3lture: culture, e2q3m: eqmArr });
+        guildKjFc += step * 400 + culture * 10;
+      }
+    }
+  }
+
+  // 6) Beasts
+  let beastFc = 0;
+  const beastList = [];
+  const beastRelatedList = [];
+  const beastState = growthExt.beast && typeof growthExt.beast === "object" ? growthExt.beast : {};
+  const beastCfg4 = readConfig(config, "b4e5ast_cfg")?.["4"] || {};
+  const beastCfg3 = readConfig(config, "b4e5ast_cfg")?.["3"] || {};
+  for (const b of Object.values(beastState.beasts || {})) {
+    if (!b || toInt(b.b2e3ast_id, 0) <= 0) continue;
+    const bid = toInt(b.b2e3ast_id, 0);
+    const star = Math.max(0, toInt(b.s2t3ar, 0));
+    const lev = Math.max(0, toInt(b.l2e3v, 0));
+    const stage = Math.max(0, toInt(b.s2t3ar_stage, 0));
+    const attrMap = new Map();
+    const addMap = (raw) => {
+      if (!raw || typeof raw !== "object") return;
+      for (const [k, v] of Object.entries(raw)) {
+        const key = toInt(k, 0);
+        const val = toInt(v, 0);
+        if (key > 0 && val > 0) attrMap.set(key, (attrMap.get(key) || 0) + val);
+      }
+    };
+    addMap(beastCfg4[String(bid)]?.[String(lev)]?.l2e3v_attr);
+    addMap(beastCfg3[String(bid)]?.[String(star)]?.[String(stage)]?.s2t3ar_attr);
+    const attrs = [...attrMap.entries()].map(([k2e3y, v2a3l]) => ({ k2e3y, v2a3l }));
+    const sealBonus = (Array.isArray(b.seal_list) ? b.seal_list.length : 0) * 350;
+    const awakeBonus = toInt(b.a2w3ake, 0) ? 2000 : 0;
+    beastFc += sumAttrEntries(attrs) + (lev * 150 + star * 500 + stage * 100 + 400) + sealBonus + awakeBonus;
+    beastList.push({
+      b2e3ast_id: bid,
+      p2o3s: toInt(b.p2o3s, 0),
+      s2t3ar: star,
+      l2e3v: lev,
+      a2t3tr: attrs,
+      a2w3ake: toInt(b.a2w3ake, 0),
+    });
+  }
+  for (const [ridStr, rStar] of Object.entries(beastState.related || {})) {
+    const rid = toInt(ridStr, 0);
+      if (rid > 0 && rid <= 255) {
+        beastRelatedList.push({ r2e3lated_id: rid });
+      }
+      beastFc += 300 + Math.max(0, toInt(rStar, 0)) * 200;
+  }
+
+  // 7) Star Map & Emaki (codex)
+  let starFc = 0;
+  const starMapList = [];
+  const maps = heroExt.starMap?.maps && typeof heroExt.starMap.maps === "object" ? heroExt.starMap.maps : {};
+  for (const [midStr, posObj] of Object.entries(maps)) {
+    const posList = Object.keys(posObj || {})
+      .filter((k) => posObj[k])
+      .map((k) => ({ s2t3ar_pos: toInt(k, 0) }));
+    if (posList.length > 0) {
+      starMapList.push({ s2t3ar_map_id: toInt(midStr, 0), s2t3ar_pos_list: posList });
+      starFc += posList.length * 250;
+    }
+  }
+
+  let emakiFc = 0;
+  const emakiList = [];
+  for (const c of Object.values(heroExt.codex || {})) {
+    const star = toInt(c?.i2s3_award, 0);
+    if (star > 0) {
+      emakiList.push({ b2a3se_id: toInt(c.b2a3se_id, 0), s2t3ar: star });
+      emakiFc += star * 150;
+    }
+  }
+
+  // 8) Collections & Trammels (m2a3trix_*)
+  let matrixFc = 0;
+  const matrixGroups = [];
+  const colState = growthExt.collection && typeof growthExt.collection === "object" ? growthExt.collection : {};
+  const colItems = colState.items && typeof colState.items === "object" ? colState.items : {};
+  const colItemArr = Object.values(colItems).filter((it) => it && toInt(it.i2d, 0) > 0);
+  if (colItemArr.length > 0) {
+    const soulList = colItemArr.map((it) => ({
+      s2o3ul_id: Math.min(32767, toInt(it.i2d, 0) > 32767 ? (toInt(it.i2d, 0) % 32767) : toInt(it.i2d, 0)),
+      s2t3ar: Math.min(32767, toInt(it.s2t3ar, 0)),
+    }));
+    const soulValue = soulList.reduce((s, it) => s + 1 + it.s2t3ar, 0);
+    matrixFc += soulList.reduce((s, it) => s + 400 + it.s2t3ar * 350, 0);
+    const skillList = Object.values(colState.trammels || {})
+      .filter((tr) => tr && toInt(tr.i2d, 0) > 0)
+      .map((tr) => ({ s2k3ill_id: Math.min(32767, toInt(tr.i2d, 0)), s2t3ep: Math.min(32767, toInt(tr.s2t3ar, 0)) }));
+    matrixFc += skillList.reduce((s, sk) => s + 600 + sk.s2t3ep * 400, 0);
+    matrixGroups.push({
+      g2r3oup_id: 1,
+      s2o3ul_value: soulValue,
+      a2t3tr_list: [],
+      s2o3ul_list: soulList,
+      s2k3ill_list: skillList,
+    });
+  }
+
+  // 9) Gear / Relics
+  let gearFc = 0;
+  const gearList = [];
+  const gearTj = [];
+  if (gearState) {
+    const gearCfg3 = readConfig(config, "g4e5ar_cfg")?.["3"] || {};
+    const gearCfg4 = readConfig(config, "g4e5ar_cfg")?.["4"] || {};
+    const gearCfg2 = readConfig(config, "g4e5ar_cfg")?.["2"] || {};
+    for (const g of Object.values(gearState.gears || {})) {
+      if (!g || toInt(g.i2d, 0) <= 0) continue;
+      const gid = toInt(g.i2d, 0);
+      const star = Math.max(0, toInt(g.s2t3ar, 0));
+      const lev = Math.max(1, toInt(g.l2e3v, 1));
+      const color = toInt(gearCfg2[String(gid)]?.c2o3lor, 4);
+      const sr = gearCfg3[String(gid * 100 + star)];
+      const lr = gearCfg4[String(color * 10000 + lev)];
+      const attrs = [...parseKvAttrMap(sr?.a2t3tr), ...parseKvAttrMap(lr?.a2t3tr)];
+      const stoneSum = (Array.isArray(g.stone_list) ? g.stone_list : [])
+        .reduce((s, st) => s + sumAttrEntries(st?.exattr) + 200, 0);
+      gearFc += sumAttrEntries(attrs) + stoneSum + 300 + star * 400 + lev * 80;
+      gearList.push({
+        i2d: gid,
+        s2t3ar: star,
+        l2e3v: lev,
+        e2q3m_list: Array.isArray(g.e2q3m_list) ? g.e2q3m_list : [],
+        h2e3ro_list: Array.isArray(g.h2e3ro_list) ? g.h2e3ro_list : [],
+        a2t3tr_list: attrs,
+      });
+    }
+    for (const tidStr of Object.keys(gearState.activeTj || {})) {
+      const tid = toInt(tidStr, 0);
+      if (tid > 0) {
+        if (tid <= 127) gearTj.push({ i2d: tid });
+        gearFc += 300;
+      }
+    }
+  }
+
+  // 10) Lovers / Girls
+  let loverFc = 0;
+  const loverList = [];
+  const loverTj = [];
+  const girlState = growthExt.girl && typeof growthExt.girl === "object" ? growthExt.girl : {};
+  const loverCfg2 = readConfig(config, "l4o5ver_cfg")?.["2"] || {};
+  const loverCfg3 = readConfig(config, "l4o5ver_cfg")?.["3"] || {};
+  const loverCfg4 = readConfig(config, "l4o5ver_cfg")?.["4"] || {};
+  for (const g of Object.values(girlState.girls || {})) {
+    if (!g || toInt(g.i2d, 0) <= 0) continue;
+    const gid = toInt(g.i2d, 0);
+    const star = Math.max(0, toInt(g.s2t3ar, 0));
+    const lev = Math.max(0, toInt(g.l2e3v, 0));
+    const attrs = [
+      ...parseKvAttrMap(loverCfg2[String(gid)]?.a2t3tr),
+      ...parseKvAttrMap(loverCfg3[String(gid)]?.[String(lev)]?.a2t3tr),
+      ...parseKvAttrMap(loverCfg4[String(gid)]?.[String(star)]?.a2t3tr),
+    ];
+    loverFc += sumAttrEntries(attrs) + 350 + star * 400 + lev * 100;
+    loverList.push({
+      i2d: gid,
+      s2t3ar: star,
+      l2e3v: lev,
+      p2o3s: toInt(g.p2o3s, 0),
+      a2t3tr_list: attrs,
+    });
+  }
+  for (const tid of Array.isArray(girlState.tujian) ? girlState.tujian : []) {
+    const id = toInt(tid, 0);
+    if (id > 0) {
+      loverTj.push({ i2d: id });
+      loverFc += 250;
+    }
+  }
+
+  // 11) Henshin / Trammels
+  const henshin = heroExt.henshin && typeof heroExt.henshin === "object" ? heroExt.henshin : {};
+  const hTrammels = Object.entries(henshin.trammels || {}).map(([id, st]) => ({
+    t2r3ammels_id: toInt(id, 0),
+    s2t3ar: toInt(st, 0),
+  }));
+  const hActs = (Array.isArray(henshin.acts) ? henshin.acts : []).map((id) => ({ h2e3nshin_id: toInt(id, 0) }));
+  const hLvl = Math.max(0, toInt(henshin.henshinLvl, 0));
+  const hJulingLvl = Math.max(0, toInt(henshin.julingLvl, 0));
+  const hJulingAcc = Math.max(0, toInt(henshin.julingAccExp, 0));
+  const henshinFc = hLvl * 500 + hJulingLvl * 300 + hTrammels.reduce((s, t) => s + 300 + t.s2t3ar * 400, 0) + hActs.length * 200;
+
+  // 12) Dragon Soul & City Prosperity
+  const ds = growthExt.dragonSoul && typeof growthExt.dragonSoul === "object" ? growthExt.dragonSoul : {};
+  const cityProsp = cityProsperityScore(target, core);
+  const dragonSoulFc = (toInt(ds.is_wake, 0) ? 1000 : 0)
+    + toInt(ds.wake_level, 0) * 150
+    + toInt(ds.master_stage, 0) * 600
+    + toInt(ds.bless_stage, 0) * 500;
+
+  const computedTotal = heroFc + equipFc + fashionFc + awakenFc + jxFc + jadeFc + guildKjFc
+    + beastFc + starFc + emakiFc + matrixFc + gearFc + loverFc + henshinFc + dragonSoulFc + cityProsp.fc;
+  const totalFc = Math.max(toNum(core.f2c, 0), computedTotal, brief.fc);
+
+  const shows = Array.isArray(core.profile?.shows)
+    ? core.profile.shows.map((s) => ({ k2e3y: toInt(s.k2e3y, 0), v2a3l: String(s.v2a3l ?? "") }))
+    : [];
+
+  return {
+    p2l3ayer_id: brief.id,
+    n2a3me: brief.name,
+    s2r3v_id: toInt(core.serverId, 1),
+    l2e3v: brief.level,
+    f2c: totalFc,
+    s2h3ow: shows,
+    p2o3s_list: heroes.map((h, i) => ({ p2o3s: i + 1, i2d: toInt(h.i2d, 0) })),
+    b2l3ess_stage: toInt(ds.bless_stage, 0),
+    b2l3ess_level: toInt(ds.bless_level, 0),
+    m2a3ster_level: toInt(ds.master_level, 0),
+    h2e3ro_fc: heroFc + fashionFc,
+    h2e3ro_list: heroes.map((h) => mapHeroView(h, target, heroExt, gearState)),
+    e2q3uip_fc: equipFc,
+    e2q3uip_list: equipList,
+    a2w3aken_fc: awakenFc,
+    a2w3aken_list: awakenList,
+    j2x3_fc: jxFc,
+    j2x3_melt_step: toInt(jx.step, 0),
+    j2x3_melt_lev: toInt(jx.lev, 0),
+    j2x3_lev: toInt(jx.lev, 0),
+    j2a3de_fc: jadeFc,
+    j2a3de_list: jadeList,
+    g2u3ild_kj_fc: guildKjFc,
+    g2u3ild_kj_list: guildKjList,
+    b2e3ast_fc: beastFc,
+    b2e3ast_list: beastList,
+    b2e3ast_related_list: beastRelatedList,
+    b2e3ast_unlock: beastList.length,
+    s2t3ar_fc: starFc,
+    s2t3ar_map_list: starMapList,
+    e2m3aki_fc: emakiFc,
+    e2m3aki_list: emakiList,
+    m2a3trix_fc: matrixFc,
+    m2a3trix_group_list: matrixGroups,
+    g2e3ar_fc: gearFc,
+    g2e3ar_list: gearList,
+    g2e3ar_tj: gearTj,
+    l2o3ver_fc: loverFc,
+    l2o3ver_list: loverList,
+    l2o3ver_unlock: loverList.length,
+    l2o3ver_tj: loverTj,
+    h2e3nshin_fc: henshinFc,
+    h2e3nshin_lvl: hLvl,
+    h2e3nshin_ju_ling_lvl: hJulingLvl,
+    h2e3nshin_ju_ling_acc_exp: hJulingAcc,
+    h2e3nshin_trammels_list: hTrammels,
+    a2c3t_list: hActs,
+    y2h3_average_lvl,
   };
 }
 
@@ -130,8 +591,11 @@ function inspectPlayer(ctx) {
   const r = ensureCore(target, ctx.config);
   const core = r?.core || {};
   const brief = safePlayerBrief(target);
+  const breakdown = computePowerBreakdown(target, ctx.config);
   const heroes = (core.heroes?.list || []).slice(0, 6);
-  const h2e3ro_list = heroes.map((h) => mapHeroView(h, target));
+  const heroExt = target?.state?.heroExt || null;
+  const gearState = target?.state?.growthExt?.gear || null;
+  const h2e3ro_list = heroes.map((h) => mapHeroView(h, target, heroExt, gearState));
   const p2o3s_list = heroes.map((h, i) => ({
     p2o3s: i + 1,
     i2d: toInt(h.i2d, 0),
@@ -140,6 +604,7 @@ function inspectPlayer(ctx) {
   const shows = Array.isArray(core.profile?.shows)
     ? core.profile.shows.map((s) => ({ k2e3y: toInt(s.k2e3y, 0), v2a3l: String(s.v2a3l ?? "") }))
     : [];
+  const social = target?.state?.social || {};
   return {
     p2l3ayer_id: brief.id,
     n2a3me: brief.name,
@@ -148,17 +613,17 @@ function inspectPlayer(ctx) {
     s2r3v_id: toInt(core.serverId, 1),
     location: "",
     l2e3v: brief.level,
-    f2c: toNum(core.f2c, 0) || brief.fc,
-    g2u3ild_name: brief.guildName || String(core.guildName || ""),
-    g2u3ild_id: brief.guildId,
-    g2u3ild_post: 0,
+    f2c: breakdown.f2c,
+    g2u3ild_name: brief.guildName || String(social.guildName || core.guildName || ""),
+    g2u3ild_id: brief.guildId || toNum(social.guildId, 0),
+    g2u3ild_post: toInt(social.guildPost, 0),
     h2e3ro_list,
     s2h3ow: shows,
     o2f3ficer: toInt(target?.state?.economy?.officer?.level, 0),
     p2o3s_list,
-    b2e3ast_list: [],
-    b2l3ess_stage: 0,
-    l2o3vers: [],
+    b2e3ast_list: breakdown.b2e3ast_list,
+    b2l3ess_stage: breakdown.b2l3ess_stage,
+    l2o3vers: breakdown.l2o3ver_list.map((l) => ({ i2d: l.i2d, s2t3ar: l.s2t3ar, l2e3v: l.l2e3v, p2o3s: l.p2o3s })),
     b2a3ck_type: backType,
   };
 }
@@ -185,66 +650,7 @@ function readReds(ctx) {
 // 11120 玩家详细战力拆解
 function powerBreakdown(ctx) {
   const target = findTargetPlayer(ctx, ctx.data.p2l3ayer_id) || ctx.player;
-  const r = ensureCore(target, ctx.config);
-  const core = r?.core || {};
-  const brief = safePlayerBrief(target);
-  const heroes = (core.heroes?.list || []).slice(0, 6);
-  const heroFc = heroes.reduce((s, h) => s + Math.max(0, toNum(h?.f2c, 0)), 0);
-  const shows = Array.isArray(core.profile?.shows)
-    ? core.profile.shows.map((s) => ({ k2e3y: toInt(s.k2e3y, 0), v2a3l: String(s.v2a3l ?? "") }))
-    : [];
-  return {
-    l2i3st: [{
-      p2l3ayer_id: brief.id,
-      n2a3me: brief.name,
-      s2r3v_id: toInt(core.serverId, 1),
-      l2e3v: brief.level,
-      f2c: toNum(core.f2c, 0) || heroFc || brief.fc,
-      s2h3ow: shows,
-      p2o3s_list: heroes.map((h, i) => ({ p2o3s: i + 1, i2d: toInt(h.i2d, 0) })),
-      b2l3ess_stage: 0,
-      b2l3ess_level: 0,
-      m2a3ster_level: 0,
-      h2e3ro_fc: heroFc,
-      h2e3ro_list: heroes.map((h) => mapHeroView(h, target)),
-      e2q3uip_fc: 0,
-      e2q3uip_list: [],
-      a2w3aken_fc: 0,
-      a2w3aken_list: [],
-      j2x3_fc: 0,
-      j2x3_melt_step: 0,
-      j2x3_melt_lev: 0,
-      j2x3_lev: 0,
-      j2a3de_fc: 0,
-      j2a3de_list: [],
-      g2u3ild_kj_fc: 0,
-      g2u3ild_kj_list: [],
-      b2e3ast_fc: 0,
-      b2e3ast_list: [],
-      b2e3ast_related_list: [],
-      b2e3ast_unlock: 0,
-      s2t3ar_fc: 0,
-      s2t3ar_map_list: [],
-      e2m3aki_fc: 0,
-      e2m3aki_list: [],
-      m2a3trix_fc: 0,
-      m2a3trix_group_list: [],
-      g2e3ar_fc: 0,
-      g2e3ar_list: [],
-      g2e3ar_tj: [],
-      l2o3ver_fc: 0,
-      l2o3ver_list: [],
-      l2o3ver_unlock: 0,
-      l2o3ver_tj: [],
-      h2e3nshin_fc: 0,
-      h2e3nshin_lvl: 0,
-      h2e3nshin_ju_ling_lvl: 0,
-      h2e3nshin_ju_ling_acc_exp: 0,
-      h2e3nshin_trammels_list: [],
-      a2c3t_list: [],
-      y2h3_average_lvl: 0,
-    }],
-  };
+  return { l2i3st: [computePowerBreakdown(target, ctx.config)] };
 }
 
 // 11121 客服/防沉迷/公众号弹窗配置（本地私服关闭弹窗）
@@ -492,7 +898,7 @@ export const MISC_PLAYER_HANDLERS = [
   { id: 11115, fn: chargeCheck, status: "partial", path: PATH, note: "校验充值档位存在于 c4h5arge_cfg[1] 并记录意图（不发币）" },
   { id: 11118, fn: readReds, status: "implemented", path: PATH, note: "读取已保存红点列表（core.reds）" },
   { id: 11119, fn: saveRed, status: "implemented", path: PATH, note: "复用 core/player.js saveRed 保存红点" },
-  { id: 11120, fn: powerBreakdown, status: "partial", path: PATH, note: "玩家详细战力拆解；英雄真实填充，未接入子系统返回空列表" },
+  { id: 11120, fn: powerBreakdown, status: "implemented", path: PATH, note: "玩家详细战力拆解：汇总英雄/装备/主角装备/时装/觉醒/将星/玉石/公会科技/魔宠/星图/绘卷/藏品/圣物/红颜/幻化/龙魂/繁荣度真实战力" },
   { id: 11121, fn: customerPopupCfg, status: "partial", path: PATH, note: "客服/防沉迷弹窗配置；本地私服返回关闭状态" },
   { id: 11125, fn: accountStatus, status: "partial", path: PATH, note: "账号防沉迷/状态查询（本地私服返回正常）" },
   { id: 11126, fn: accountAck, status: "partial", path: PATH, note: "账号状态确认并记录时间戳" },

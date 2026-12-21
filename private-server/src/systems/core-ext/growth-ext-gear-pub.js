@@ -12,7 +12,13 @@ import {
   pickWeighted,
   safeReply,
   registerHandlers,
+  ensureCore,
 } from "./growth-ext.js";
+import { captureBag, pushBagDiff, pushPlayerInfo } from "../economy/recruit-common.js";
+
+function itemIdsOf(list) {
+  return (list || []).map((g) => toNum(g && (g.id ?? g.base_id ?? g.b2a3se_id), 0)).filter((id) => id > 0);
+}
 
 const PATH = "systems/core-ext/growth-ext-gear-pub.js";
 
@@ -69,6 +75,19 @@ function pubGiftIds(config) {
     .filter((id) => id > 0)
     .sort((a, b) => a - b)
     .slice(0, 8);
+}
+
+// 12506 客户端 bc1p12506r 会直接读取 c.g2i3ft_list[0].g2i3ft_id 并查 a4c5tivity_gift_cfg["2"]
+// （七星遗迹礼包 g2i3ft_type=14，id=14001）；缺失时回落到 g2i3ft_type=29，避免空数组导致崩溃。
+function diceGiftIds(config) {
+  const all = giftCfg(config);
+  const type14 = Object.entries(all)
+    .filter(([, r]) => r && toNum(r.g2i3ft_type, 0) === 14)
+    .map(([id]) => toNum(id, 0))
+    .filter((id) => id > 0)
+    .sort((a, b) => a - b);
+  if (type14.length > 0) return type14;
+  return pubGiftIds(config).slice(0, 1);
 }
 
 function buildGiftList(config, giftMap, day, ids) {
@@ -138,25 +157,31 @@ export function registerGearPubExt(dispatch, { protocol }) {
         const step = st.drawn.length + 1;
         const lossRow = pubCfg(ctx.config, 4)?.[String(step)];
         const costs = parseGoodsStr(lossRow?.l2o3ss);
-        if (costs.length > 0 && !spendItems(ctx, costs)) {
-          return safeReply(protocol, 12502, { l2o3caltion: 0, c2o3de: 0, m2s3g: "圣物招募券不足" });
-        }
         const picked = remaining[Math.floor(nextRand(st) * remaining.length)];
         const slotId = toNum(picked.i2d, 1);
         const location = toNum(picked.l2o3cation, slotId);
-        st.drawn.push(slotId);
         let rewards = parseGoodsStr(picked.a2w3ard);
         if (slotId === 1) {
           const optRow = Object.values(pubCfg(ctx.config, 5)).find(
             (r) => r && toNum(r.p2o3ol_id, 0) === toNum(st.pool_id, 1) && toNum(r.o2p3tional, 0) === toNum(st.optional, 0),
           );
           if (optRow?.a2w3ard) rewards = parseGoodsStr(optRow.a2w3ard);
+        }
+        const affected = [...itemIdsOf(costs), ...itemIdsOf(rewards)];
+        const before = captureBag(ensureCore(ctx.player, ctx.config).core, affected);
+        if (costs.length > 0 && !spendItems(ctx, costs)) {
+          return safeReply(protocol, 12502, { l2o3caltion: 0, c2o3de: 0, m2s3g: "圣物招募券不足" });
+        }
+        st.drawn.push(slotId);
+        if (slotId === 1) {
           st.lucky_num = 0;
         } else {
           st.lucky_num = Math.min(127, toNum(st.lucky_num, 0) + 1);
         }
         if (rewards.length > 0) grantItems(ctx, rewards);
         savePlayer(ctx);
+        pushPlayerInfo(ctx);
+        if (affected.length > 0) pushBagDiff(ctx, before, affected);
         return safeReply(protocol, 12502, { l2o3caltion: location, c2o3de: 1, m2s3g: "ok" });
       },
     },
@@ -208,10 +233,14 @@ export function registerGearPubExt(dispatch, { protocol }) {
         const limit = Math.max(1, toNum(row.l2i3mit_num, 1));
         const cur = st.gifts[String(gid)] && st.gifts[String(gid)].day === day ? toNum(st.gifts[String(gid)].n, 0) : 0;
         if (cur >= limit) return safeReply(protocol, 12505, { g2i3ft_id: gid, c2o3de: 0, m2s3g: "已达限购次数" });
-        st.gifts[String(gid)] = { n: cur + 1, day };
         const rewards = parseGoodsStr(row.a2w3ard);
+        const affected = itemIdsOf(rewards);
+        const before = captureBag(ensureCore(ctx.player, ctx.config).core, affected);
+        st.gifts[String(gid)] = { n: cur + 1, day };
         if (rewards.length > 0) grantItems(ctx, rewards);
         savePlayer(ctx);
+        pushPlayerInfo(ctx);
+        if (affected.length > 0) pushBagDiff(ctx, before, affected);
         return safeReply(protocol, 12505, { g2i3ft_id: gid, c2o3de: 1, m2s3g: "ok" });
       },
     },
@@ -226,7 +255,7 @@ export function registerGearPubExt(dispatch, { protocol }) {
         return safeReply(protocol, 12506, {
           p2o3s: toNum(d.pos, 1),
           d2i3ce_count: toNum(d.dice_count, 0),
-          g2i3ft_list: buildGiftList(ctx.config, d.gifts || {}, day, []),
+          g2i3ft_list: buildGiftList(ctx.config, d.gifts || {}, day, diceGiftIds(ctx.config)),
           t2u3rn: toNum(d.turn, 0),
           m2a3x_turn: toNum(d.max_turn, 20),
           d2a3ily_dice_count: toNum(d.daily_dice_count, 0),
@@ -245,21 +274,12 @@ export function registerGearPubExt(dispatch, { protocol }) {
         const c1 = diceCfg(ctx.config, 1);
         const freeMax = toNum(c1?.d2a3ily_cost_free?.v2a3l, 2);
         const nextDaily = toNum(d.daily_dice_count, 0) + 1;
+        let diceCosts = [];
         if (nextDaily > freeMax) {
           const lossRow = Object.values(diceCfg(ctx.config, 6)).find(
             (r) => r && nextDaily >= toNum(r.m2i3n_count, 0) && nextDaily <= toNum(r.m2a3x_count, 9999),
           );
-          const costs = parseGoodsStr(lossRow?.l2o3ss || `{${toNum(c1?.d2i3ce_loss_item?.v2a3l, 20210800)},1}`);
-          if (!spendItems(ctx, costs)) {
-            return safeReply(protocol, 12507, {
-              s2t3ep: 0,
-              d2i3ce_count: d.dice_count,
-              p2o3s_list: [],
-              d2a3ily_dice_count: d.daily_dice_count,
-              c2o3de: 0,
-              m2s3g: "骰子不足",
-            });
-          }
+          diceCosts = parseGoodsStr(lossRow?.l2o3ss || `{${toNum(c1?.d2i3ce_loss_item?.v2a3l, 20210800)},1}`);
         }
         const weights = parseDiceWeights(c1?.d2i3ce_count_weight?.v2a3l);
         const pickedStep = pickWeighted(weights, st, (r) => r.weight);
@@ -267,23 +287,38 @@ export function registerGearPubExt(dispatch, { protocol }) {
         const board = diceCfg(ctx.config, 2);
         const boardSize = Math.max(1, Object.keys(board).length || 25);
         let pos = toNum(d.pos, 1) + step;
-        if (pos > boardSize) {
-          pos = ((pos - 1) % boardSize) + 1;
+        const wrapped = pos > boardSize;
+        if (wrapped) pos = ((pos - 1) % boardSize) + 1;
+        const tile = board[String(pos)];
+        const items = tileRewards(ctx.config, toNum(tile?.t2y3pe, 0));
+        const fp = (wrapped && !d.first_pass) ? parseGoodsStr(c1?.f2i3rst_pass_award?.v2a3l) : [];
+        const affected = [...itemIdsOf(diceCosts), ...itemIdsOf(items), ...itemIdsOf(fp)];
+        const before = captureBag(ensureCore(ctx.player, ctx.config).core, affected);
+        if (diceCosts.length > 0 && !spendItems(ctx, diceCosts)) {
+          return safeReply(protocol, 12507, {
+            s2t3ep: 0,
+            d2i3ce_count: d.dice_count,
+            p2o3s_list: [],
+            d2a3ily_dice_count: d.daily_dice_count,
+            c2o3de: 0,
+            m2s3g: "骰子不足",
+          });
+        }
+        if (wrapped) {
           d.turn = toNum(d.turn, 0) + 1;
           d.pass_count = toNum(d.pass_count, 0) + 1;
           if (!d.first_pass) {
             d.first_pass = 1;
-            const fp = parseGoodsStr(c1?.f2i3rst_pass_award?.v2a3l);
             if (fp.length > 0) grantItems(ctx, fp);
           }
         }
         d.pos = pos;
         d.dice_count = toNum(d.dice_count, 0) + 1;
         d.daily_dice_count = nextDaily;
-        const tile = board[String(pos)];
-        const items = tileRewards(ctx.config, toNum(tile?.t2y3pe, 0));
         if (items.length > 0) grantItems(ctx, items);
         savePlayer(ctx);
+        pushPlayerInfo(ctx);
+        if (affected.length > 0) pushBagDiff(ctx, before, affected);
         return safeReply(protocol, 12507, {
           s2t3ep: step,
           d2i3ce_count: d.dice_count,
@@ -308,10 +343,14 @@ export function registerGearPubExt(dispatch, { protocol }) {
         if (toNum(d.pass_count, 0) <= 0) {
           return safeReply(protocol, 12508, { i2t3em_list: [] });
         }
-        d.pass_count -= 1;
         const rewards = parseGoodsStr(diceCfg(ctx.config, 1)?.f2i3rst_pass_award?.v2a3l);
+        const affected = itemIdsOf(rewards);
+        const before = captureBag(ensureCore(ctx.player, ctx.config).core, affected);
+        d.pass_count -= 1;
         if (rewards.length > 0) grantItems(ctx, rewards);
         savePlayer(ctx);
+        pushPlayerInfo(ctx);
+        if (affected.length > 0) pushBagDiff(ctx, before, affected);
         return safeReply(protocol, 12508, {
           i2t3em_list: rewards.map((g) => ({ b2a3se_id: g.id, n2u3m: g.num })),
         });
@@ -328,11 +367,15 @@ export function registerGearPubExt(dispatch, { protocol }) {
         const unitCosts = parseGoodsStr(c1?.d2i3ce_cost?.v2a3l);
         const diceItemId = toNum(c1?.d2i3ce_loss_item?.v2a3l, 20210800);
         const costs = unitCosts.map((g) => ({ id: g.id, num: g.num * count }));
+        const affected = [...itemIdsOf(costs), diceItemId];
+        const before = captureBag(ensureCore(ctx.player, ctx.config).core, affected);
         if (costs.length > 0 && !spendItems(ctx, costs)) {
           return safeReply(protocol, 12509, { c2o3de: 0, m2s3g: "钻石不足" });
         }
         grantItems(ctx, [{ id: diceItemId, num: count }]);
         savePlayer(ctx);
+        pushPlayerInfo(ctx);
+        pushBagDiff(ctx, before, affected);
         return safeReply(protocol, 12509, { c2o3de: 1, m2s3g: "ok" });
       },
     },

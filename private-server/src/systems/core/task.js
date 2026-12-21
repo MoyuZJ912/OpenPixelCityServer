@@ -1,5 +1,5 @@
 // systems/core · 主线引导任务(16030/16031) 与 每日活跃任务(16100/16101)
-import { ensureCore, toInt, todayKey, parseGain, grantRewards, readConfig } from "./state.js";
+import { ensureCore, toInt, todayKey, parseGain, grantRewards, applyPlayerLevelUp, pushPlayerLevelUp, pushRewardTip, readConfig } from "./state.js";
 import { syncGuideTriggers, deriveMainTaskValue } from "../guide-engine.js";
 import { playerInfo } from "./player.js";
 
@@ -110,7 +110,7 @@ function buildActivityView(ctx, core) {
 
 // 主线任务类型中，值表示“当前最大值/等级/数量”的类型；
 // 其余类型按事件次数累加。主线任务进度只推进当前未领取的那一条。
-const MAIN_TASK_MAX_TYPES = new Set([1, 80, 81, 86, 88, 91, 100, 102]);
+const MAIN_TASK_MAX_TYPES = new Set([1, 80, 81, 83, 86, 88, 91, 100, 102, 108]);
 
 function mainTaskRows(ctx) {
   const cfg = readConfigTable(ctx, "main_task_cfg");
@@ -162,20 +162,75 @@ function buildGuideTaskView(ctx, core) {
   };
 }
 
+/**
+ * 一次性迁移：旧版 13417 无条件推进主线 101（忽略 architecture2_cfg[6].t2a3sk_id），
+ * 导致击杀无任务归属的引导怪 1/2/3 就提前把 101 标为 2/2。
+ * 对尚未领取 101 且存在 archMonsters.killed 记录的老存档，按真实 t2a3sk_id===101（4/5）重算进度。
+ */
+function reconcileTask101FromArchKills(ctx, core) {
+  if (!core || !core.tasks || !core.tasks.guide) return false;
+  if (!core.migrations || typeof core.migrations !== "object" || Array.isArray(core.migrations)) {
+    core.migrations = {};
+  }
+  if (core.migrations.task101ArchFixV1) return false;
+  core.migrations.task101ArchFixV1 = true;
+
+  if (core.tasks.guide.claimed && core.tasks.guide.claimed["101"]) return true;
+  const killed = ctx.player && ctx.player.state && ctx.player.state.battle &&
+    ctx.player.state.battle.archMonsters && ctx.player.state.battle.archMonsters.killed;
+  if (!killed || typeof killed !== "object") return true;
+  const killedIds = Object.entries(killed).filter(([, v]) => !!v).map(([k]) => String(toInt(k, 0)));
+  if (!killedIds.length) return true;
+
+  const archCfg = readConfigTable(ctx, "architecture2_cfg");
+  const monRows = archCfg && archCfg["6"];
+  if (!monRows || typeof monRows !== "object") return true;
+
+  let actual = 0;
+  for (const id of killedIds) {
+    const row = monRows[id];
+    if (row && toInt(row.t2a3sk_id, 0) === 101) actual += 1;
+  }
+  if (!core.tasks.guide.progress || typeof core.tasks.guide.progress !== "object") {
+    core.tasks.guide.progress = {};
+  }
+  const prev = Math.max(0, toInt(core.tasks.guide.progress["101"], 0));
+  if (prev !== actual) {
+    core.tasks.guide.progress["101"] = actual;
+  }
+  return true;
+}
+
 /** 把状态派生型主线（城市等级/玩家等级/英雄数量等）同步进 progress。 */
 export function refreshMainTaskDerived(ctx, opts = {}) {
   const r = need(ctx);
   if (!r) return false;
   const { core } = r;
+  const migrated = reconcileTask101FromArchKills(ctx, core);
   const task = currentMainTask(ctx, core);
-  if (!task) return false;
+  if (!task) {
+    if (migrated && opts.save !== false) save(ctx, true);
+    return migrated;
+  }
   const row = task.row;
   const derived = deriveMainTaskValue(ctx.player, ctx.config, row, core);
-  if (derived === null) return false;
+  if (derived === null) {
+    if (migrated && opts.save !== false) save(ctx, true);
+    if (migrated && opts.push && typeof ctx.send === "function") {
+      ctx.send(16030, buildGuideTaskView(ctx, core));
+    }
+    return migrated;
+  }
   const target = mainTaskTarget(row);
   const value = Math.min(target, Math.max(0, derived));
   const old = toInt(core.tasks.guide.progress[String(task.id)], 0);
-  if (value === old) return false;
+  if (value === old) {
+    if (migrated && opts.save !== false) save(ctx, true);
+    if (migrated && opts.push && typeof ctx.send === "function") {
+      ctx.send(16030, buildGuideTaskView(ctx, core));
+    }
+    return migrated;
+  }
   core.tasks.guide.progress[String(task.id)] = value;
   if (opts.save !== false) save(ctx, true);
   if (opts.push && typeof ctx.send === "function") {
@@ -216,7 +271,13 @@ export function claimGuideTask(ctx) {
   if (core.tasks.guide.claimed[id]) return { c2o3de: 0, m2s3g: "任务奖励已领取", id };
   if (task.progress < task.target) return { c2o3de: 0, m2s3g: "任务未完成", id };
   const rewards = parseGain(String(task.row.g2a3in || ""));
-  if (rewards.length) grantRewards(core, rewards, ctx.config);
+  let lvResult = null;
+  if (rewards.length) {
+    grantRewards(core, rewards, ctx.config);
+    if (rewards.some((rw) => toInt(rw.id, 0) === 4)) {
+      lvResult = applyPlayerLevelUp(ctx.player, core, ctx.config);
+    }
+  }
   core.tasks.guide.claimed[String(id)] = 1;
   refreshMainTaskDerived(ctx, { save: false });
   const nextView = buildGuideTaskView(ctx, core);
@@ -226,11 +287,15 @@ export function claimGuideTask(ctx) {
     ctx.reply(response);
     if (typeof ctx.send === "function") ctx.send(16030, nextView);
     pushPlayerInfo(ctx);
+    pushPlayerLevelUp(ctx, lvResult);
+    pushRewardTip(ctx, rewards, 1);
     syncGuideTriggers(ctx);
     return null;
   }
   if (typeof ctx.send === "function") ctx.send(16030, nextView);
   pushPlayerInfo(ctx);
+  pushPlayerLevelUp(ctx, lvResult);
+  pushRewardTip(ctx, rewards, 1);
   syncGuideTriggers(ctx);
   return response;
 }
@@ -262,7 +327,8 @@ export function recordMainTaskEvent(ctx, type, value = 1, opts = {}) {
   }
   const task = currentMainTask(ctx, core);
   let viewChanged = false;
-  if (task && task.type === t) {
+  const taskFilter = toInt(opts.taskId, 0);
+  if (task && task.type === t && opts.skipTask !== true && (!taskFilter || task.id === taskFilter)) {
     const target = task.target;
     const old = Math.max(0, toInt(core.tasks.guide.progress[String(task.id)], 0));
     const mode = opts.mode || (MAIN_TASK_MAX_TYPES.has(t) ? "max" : "add");
@@ -330,11 +396,17 @@ export function claimActivityTask(ctx) {
     return { c2o3de: 0, m2s3g: "没有可领取的任务", t2y3pe: type, i2d3s: [], a2c3tive: toInt(act.active, 0) };
   }
   const claimedIds = [];
+  const allRewards = [];
+  let gotPlayerExp = false;
   for (const row of targets) {
     if (act.claimed[row.id]) continue;
     if (toInt(act.progress[row.id], 0) < row.target) continue;
     const rewards = [...parseGain(row.normalGain), ...parseGain(row.ratioGain)];
-    if (rewards.length) grantRewards(core, rewards, ctx.config);
+    if (rewards.length) {
+      grantRewards(core, rewards, ctx.config);
+      allRewards.push(...rewards);
+      if (rewards.some((rw) => toInt(rw.id, 0) === 4)) gotPlayerExp = true;
+    }
     act.active = toInt(act.active, 0) + row.active;
     act.claimed[row.id] = 1;
     claimedIds.push({ t2a3sk_id: row.id });
@@ -342,7 +414,13 @@ export function claimActivityTask(ctx) {
   if (claimedIds.length === 0) {
     return { c2o3de: 0, m2s3g: "任务未完成或已领取", t2y3pe: type, i2d3s: [], a2c3tive: toInt(act.active, 0) };
   }
+  const lvResult = gotPlayerExp ? applyPlayerLevelUp(ctx.player, core, ctx.config) : null;
   save(ctx, true);
+  if (lvResult && lvResult.leveledUp) {
+    pushPlayerInfo(ctx);
+    pushPlayerLevelUp(ctx, lvResult);
+  }
+  pushRewardTip(ctx, allRewards, 1);
   return {
     c2o3de: 1,
     m2s3g: "领取成功",
@@ -352,14 +430,70 @@ export function claimActivityTask(ctx) {
   };
 }
 
-// 16200 成就/成长任务进度（官服初始静态回包）
-export function achievementTaskList() {
+// 16200 成就/成长任务进度（以官服初始快照为底，叠加玩家真实养成数据）
+export function achievementTaskList(ctx) {
+  const r = ctx && ctx.player ? need(ctx) : null;
+  const tasks = ACHIEVEMENT_TASKS.map((t) => ({ ...t }));
+  let lev = 0;
+  let exp = 0;
+  if (r && r.core) {
+    const heroCount = Array.isArray(r.core.heroes?.list) ? r.core.heroes.list.length : 0;
+    const playerLv = Math.max(1, toInt(ctx.player?.level, 1));
+    const maxFc = Math.max(0, toInt(r.core.maxFc, toInt(r.core.f2c, 0)));
+    const guard = Math.max(0, toInt(ctx.player?.state?.battle?.mainline?.guard, 0));
+    const byMap = new Map(tasks.map((t) => [t.m2a3pping, t]));
+    if (byMap.has(501)) byMap.get(501).t2a3sk_val = Math.max(byMap.get(501).t2a3sk_val, playerLv);
+    if (byMap.has(1201)) byMap.get(1201).t2a3sk_val = Math.max(byMap.get(1201).t2a3sk_val, heroCount);
+    if (byMap.has(4601)) byMap.get(4601).t2a3sk_val = Math.max(byMap.get(4601).t2a3sk_val, maxFc);
+    if (guard > 0 && byMap.has(1417)) byMap.get(1417).t2a3sk_val = Math.max(byMap.get(1417).t2a3sk_val, guard);
+    lev = Math.max(0, Math.floor((playerLv + heroCount) / 10));
+    exp = Math.max(0, (playerLv + heroCount) % 10);
+  }
   return {
     l2i3st: [],
-    t2a3sk_list: ACHIEVEMENT_TASKS.map((t) => ({ ...t })),
-    l2e3v: 0,
-    e2x3p: 0,
+    t2a3sk_list: tasks,
+    l2e3v: lev,
+    e2x3p: exp,
   };
+}
+
+const registeredSchedulers = new WeakSet();
+
+export function pushDailyTasksToOnline({ store, config, hub } = {}) {
+  if (!hub || typeof hub.forEachOnline !== "function") return 0;
+  let pushed = 0;
+  hub.forEachOnline((session) => {
+    const player = session?.player;
+    if (!player) return;
+    const r = ensureCore(player, config);
+    if (!r) return;
+    const fakeCtx = { player, config, store };
+    const changed = ensureActivity(fakeCtx, r.core) || r.changed;
+    if (changed && store && typeof store.savePlayer === "function") {
+      try { store.savePlayer(player); } catch { /* ignore */ }
+    }
+    const view = buildActivityView(fakeCtx, r.core);
+    if (typeof hub.sendToPlayer === "function") {
+      pushed += hub.sendToPlayer(player.id, 16100, view);
+    }
+  });
+  return pushed;
+}
+
+export function registerDailyResetJob(scheduler, deps = {}) {
+  if (!scheduler || typeof scheduler.registerJob !== "function") return false;
+  if (registeredSchedulers.has(scheduler)) return false;
+  registeredSchedulers.add(scheduler);
+  scheduler.registerJob("core.dailyTaskReset", {
+    onDay: (tickCtx) => {
+      pushDailyTasksToOnline({
+        store: tickCtx?.store || deps.store,
+        config: tickCtx?.config || deps.config,
+        hub: tickCtx?.hub || deps.hub,
+      });
+    },
+  });
+  return true;
 }
 
 export const TASK_HANDLERS = [

@@ -11,6 +11,9 @@ import { createStore } from "../../src/storage/index.js";
 import { createDispatcher } from "../../src/systems/dispatch.js";
 import { loadConfigs } from "../../src/config/index.js";
 import core, { CORE_HANDLERS } from "../../src/systems/core/index.js";
+import { registerDailyResetJob } from "../../src/systems/core/task.js";
+import { createScheduler } from "../../src/systems/scheduler.js";
+import { createSessionHub } from "../../src/ws/hub.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(__dirname, "../../..");
@@ -177,13 +180,13 @@ test("systems/core: 注册/读写一致/持久化/回包 schema", async (t) => {
     assert.deepEqual(branch.res, { l2i3st: [] });
     const achievement = await call(16200);
     assert.equal(achievement.res.l2e3v, 0);
-    assert.equal(achievement.res.e2x3p, 0);
+    assert.equal(achievement.res.e2x3p, 3);
     assert.deepEqual(achievement.res.t2a3sk_list, [
       { m2a3pping: 501, t2a3sk_val: 5 },
       { m2a3pping: 1501, t2a3sk_val: 19 },
       { m2a3pping: 4601, t2a3sk_val: 8085 },
       { m2a3pping: 1417, t2a3sk_val: 1 },
-      { m2a3pping: 1201, t2a3sk_val: 1 },
+      { m2a3pping: 1201, t2a3sk_val: 2 },
     ]);
   });
 
@@ -253,12 +256,22 @@ test("systems/core: 注册/读写一致/持久化/回包 schema", async (t) => {
     const h1 = heroById(1);
     assert.ok(h1);
     const beforeExp = cur().h2e3ro_exp;
-    const exp1 = Number(T("e4x5p_cfg")["1"]["1"].e2x3p);
-    const exp2 = Number(T("e4x5p_cfg")["1"]["2"].e2x3p);
+    const beforeCoin = cur().c2o3in;
+    const h3 = T("h4e5ro_cfg")["3"];
+    const career = Number(h1.c2a3reer || 1);
+    const parsePair = (str, id) => {
+      const m = String(str || "").match(new RegExp(`\\{\\s*${id}\\s*,\\s*(\\d+)\\s*\\}`));
+      return m ? Number(m[1]) : 0;
+    };
+    const exp1 = parsePair(h3[String(career * 10000 + 1)].l2o3ss, 3);
+    const exp2 = parsePair(h3[String(career * 10000 + 2)].l2o3ss, 3);
+    const coin1 = parsePair(h3[String(career * 10000 + 1)].l2o3ss, 2);
+    const coin2 = parsePair(h3[String(career * 10000 + 2)].l2o3ss, 2);
 
     const up = await call(12003, { i2d: h1.i2d, c2o3unt: 2, force: 0 });
     assert.equal(up.res.c2o3de, 1);
     assert.equal(cur().h2e3ro_exp, beforeExp - exp1 - exp2);
+    assert.equal(cur().c2o3in, beforeCoin - coin1 - coin2);
     const detailUp = await call(12001, { i2d: h1.i2d });
     assert.equal(detailUp.res.l2e3vel, 3);
 
@@ -506,6 +519,103 @@ test("systems/core: 注册/读写一致/持久化/回包 schema", async (t) => {
     assert.equal(mails.m2a3ils[0].c2o3llect_status, 1);
 
     assert.equal(store2.stats().players, 1);
+  });
+
+  await t.test("多人排行 11500/11502/11503、11305 新道具分类与 16100 每日重置推送", async () => {
+    // 准备第二名角色与公会写入 __xk_social_system__.xkSocialDb（不改现有角色）
+    store.getOrCreateAccount("u-rank-2", { channel: "local" });
+    const p2 = store.createPlayer("u-rank-2", { name: "榜一大佬", sex: 1 });
+    p2.level = 55;
+    p2.state.core = JSON.parse(JSON.stringify(player.state.core));
+    p2.state.core.f2c = 600000;
+    p2.state.core.maxFc = 600000;
+    p2.state.core.currency.prosperity = 888;
+    p2.state.battle = { mainline: { guard: 102005 }, dungeon: { "101": { guard: 1010012 } } };
+    store.savePlayer(p2);
+
+    const sysAcc = store.getOrCreateAccount("__xk_social_system__", { channel: "system" });
+    sysAcc.xkSocialDb = {
+      players: {
+        [String(player.id)]: { id: player.id, name: player.name, level: player.level, fc: 1000, updatedAt: 1000 },
+        [String(p2.id)]: { id: p2.id, name: p2.name, level: p2.level, fc: 600000, updatedAt: 2000 },
+      },
+      guilds: {
+        "1": { id: 1, name: "星辰军团", level: 3, exp: 500, donations: 900, fc: 600000, createdAt: 1000 },
+        "2": { id: 2, name: "像素联盟", level: 2, exp: 200, donations: 300, fc: 200000, createdAt: 1001 },
+      },
+    };
+    store.saveAccount(sysAcc);
+
+    // 11500 战力榜（type=1）
+    const rPower = await call(11500, { t2y3pe: 1, p2a3ge: 1, n2u3m: 10 });
+    assert.equal(rPower.res.t2y3pe, 1);
+    assert.equal(rPower.res.t2o3tal, 2);
+    assert.equal(rPower.res.l2i3st[0].n2a3me, "榜一大佬");
+    assert.equal(rPower.res.l2i3st[0].r2a3nk, 1);
+    assert.equal(rPower.res.s2e3lf_rank, 2);
+
+    // 11500 等级榜（type=2）& 试炼之塔（type=14）& 繁荣度榜（type=101）& 联盟战力（type=43）
+    assert.equal((await call(11500, { t2y3pe: 2, p2a3ge: 1, n2u3m: 10 })).res.l2i3st[0].n2a3me, "榜一大佬");
+    assert.equal((await call(11500, { t2y3pe: 14, p2a3ge: 1, n2u3m: 10 })).res.l2i3st[0].s2o3rt_val_1, "0~1010012");
+    assert.equal((await call(11500, { t2y3pe: 101, p2a3ge: 1, n2u3m: 10 })).res.l2i3st[0].s2o3rt_val_1, "0~888");
+    const rGuild = await call(11500, { t2y3pe: 43, p2a3ge: 1, n2u3m: 10 });
+    assert.equal(rGuild.res.l2i3st.length, 2);
+    assert.equal(rGuild.res.l2i3st[0].n2a3me, "星辰军团");
+
+    // 11502 里程碑领奖（r4a5nk_cfg[3]["1001"] 战力 >= 500000 奖励 {1,50}）
+    const goldBeforeRk = cur().g2o3ld;
+    const rkClaim = await call(11502, { t2y3pe: 1, l2i3st: [{ a2w3ard_id: 1001 }] });
+    assert.equal(rkClaim.res.c2o3de, 1);
+    assert.equal(cur().g2o3ld, goldBeforeRk + 50);
+    assert.equal((await call(11502, { t2y3pe: 1, l2i3st: [{ a2w3ard_id: 1001 }] })).res.c2o3de, 0);
+
+    // 11503 点赞（type=1, award={2,12888}），去重校验，11500 回读点赞数
+    const coinBeforeLike = cur().c2o3in;
+    const like1 = await call(11503, { t2y3pe: 1, i2d: p2.id });
+    assert.equal(like1.res.c2o3de, 1);
+    assert.equal(cur().c2o3in, coinBeforeLike + 12888);
+    assert.equal((await call(11503, { t2y3pe: 1, i2d: p2.id })).res.c2o3de, 0);
+    const rPowerAfter = await call(11500, { t2y3pe: 1, p2a3ge: 1, n2u3m: 10 });
+    assert.equal(rPowerAfter.res.l2i3st[0].l2i3ke_count, 1);
+    assert.equal(rPowerAfter.res.l2i3ke_count, 1);
+
+    // 11305: 夏日秘药(36000000) / 皮肤激活(61050201) / 气泡解锁(60001046) / 幸运福袋诚实拒绝(30220146)
+    const addTmp = (base, num = 1) => {
+      const it = { i2d: state().bag.nextUid++, b2a3se_id: base, b2i3nd: 1, p2o3s: 0, n2u3m: num, e2x3attr: [] };
+      bagItems().push(it);
+      return it;
+    };
+    const potion = addTmp(36000000, 2);
+    const vigBefore = cur().v2i3gour;
+    assert.equal((await call(11305, { t2y3pe: 2, i2d: potion.i2d, n2u3m: 2, a2r3gs: [] })).res.c2o3de, 1);
+    assert.equal(cur().v2i3gour, vigBefore + 2);
+
+    const skinIt = addTmp(61050201, 1);
+    assert.equal((await call(11305, { t2y3pe: 2, i2d: skinIt.i2d, n2u3m: 1, a2r3gs: [] })).res.c2o3de, 1);
+    assert.ok(player.state.heroExt?.fashions, "皮肤道具应写入 heroExt.fashions");
+    assert.equal(bagCount(61050201), 0);
+
+    const bubbleIt = addTmp(60001046, 1);
+    assert.equal((await call(11305, { t2y3pe: 2, i2d: bubbleIt.i2d, n2u3m: 1, a2r3gs: [] })).res.c2o3de, 1);
+    assert.ok(state().profile.ownedBubbles.some((b) => b.b2u3bble_id === 60001046));
+
+    const luckyBag = addTmp(30220146, 1);
+    assert.equal((await call(11305, { t2y3pe: 3, i2d: luckyBag.i2d, n2u3m: 1, a2r3gs: [] })).res.c2o3de, 0);
+    assert.equal(bagCount(30220146), 1, "无配置表福袋不得扣除");
+
+    // 每日重置调度推送 16100
+    const hub = createSessionHub({ protocol, store, log: () => {} });
+    const pushed = [];
+    const onlineSession = { sid: "s1", player, send(id, obj) { pushed.push({ id, obj }); } };
+    hub.attach(onlineSession);
+    const scheduler = createScheduler({ tickMs: 60000, log: () => {}, ctx: { store, config, protocol, hub } });
+    assert.equal(registerDailyResetJob(scheduler, { store, config, hub }), true);
+    state().tasks.activity.dayKey = "2000-01-01";
+    state().tasks.activity.active = 50;
+    state().tasks.activity.claimed = { "1": 1 };
+    await scheduler.runTick(Date.now() + 2 * 86400 * 1000);
+    assert.ok(pushed.some((m) => m.id === 16100), "跨天应通过 hub 推送 16100");
+    assert.equal(state().tasks.activity.active, 0);
   });
 
   await t.test("全程没有 dispatch handler error / encode error 日志", () => {

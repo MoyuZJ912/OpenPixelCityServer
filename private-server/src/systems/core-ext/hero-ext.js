@@ -12,6 +12,7 @@
 import { PURE_PUSH_IDS, registerHeroExtHandlers } from "./hero-ext-common.js";
 import { BASIC_HERO_EXT_HANDLERS } from "./hero-ext-basic.js";
 import { GROWTH_HERO_EXT_HANDLERS } from "./hero-ext-growth.js";
+import { registerDailyResetJob } from "../core/task.js";
 
 export const ALL_HERO_EXT_HANDLERS = [
   ...BASIC_HERO_EXT_HANDLERS,
@@ -21,6 +22,9 @@ export const ALL_HERO_EXT_HANDLERS = [
 export { PURE_PUSH_IDS };
 
 export async function register(dispatch, deps) {
+  if (deps && deps.scheduler) {
+    registerDailyResetJob(deps.scheduler, deps);
+  }
   const protocol = deps && deps.protocol;
   if (!protocol || !protocol.c1tos2) return 0;
   return registerHeroExtHandlers(dispatch, protocol, ALL_HERO_EXT_HANDLERS);

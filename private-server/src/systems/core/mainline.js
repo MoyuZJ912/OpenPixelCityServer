@@ -44,16 +44,16 @@ export const MAINLINE_HANDLERS = [
   {
     id: 16401,
     fn: (ctx) => mainlineHangupClaim(ctx),
-    status: "partial",
+    status: "implemented",
     path: PATH,
-    note: "16401 领取挂机收益：发放累计 goods、结算玩家经验并重置 gain_time；建筑/矿工加成简化",
+    note: "16401 领取挂机收益：发放累计 goods（叠加主城建筑/繁荣度加成）、结算玩家经验并重置 gain_time",
   },
   {
     id: 16402,
     fn: (ctx) => mainlineHangupQuick(ctx),
-    status: "partial",
+    status: "implemented",
     path: PATH,
-    note: "16402 快速挂机：按快速时长发放收益并消耗免费次数；未接入金币购买",
+    note: "16402 快速挂机：免费 3 次 + 付费 3 次（按 h4a5ng_up_cfg[3] 阶梯扣星钻 50/100/200）",
   },
 ];
 

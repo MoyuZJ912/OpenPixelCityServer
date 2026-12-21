@@ -35,6 +35,8 @@ import {
   nowSec,
   replyFor,
 } from "./hero-ext-common.js";
+import { recordProgressionEvent } from "../progression.js";
+import { playerInfo } from "../core/player.js";
 
 function findStarCfgRow(config, realm, nextStar) {
   const tbl = readConfig(config, "h4e5ro_cfg")?.["4"];
@@ -872,7 +874,14 @@ function handle12074(ctx) {
   grantRewards(core, gain, ctx.config);
   entry.i2s3_award = nextStar;
   savePlayerState(ctx);
+  if (typeof ctx.send === "function") {
+    try {
+      const info = playerInfo(ctx);
+      if (info) ctx.send(11101, info);
+    } catch { /* ignore */ }
+  }
   ctx.send(12007, { c2o3de: 1, m2s3g: "领取成功", b2a3se_id: baseId });
+  try { recordProgressionEvent(ctx, 109, 1); } catch { /* ignore */ }
   return replyFor(ctx, 12074, { c2o3de: 1, m2s3g: "领取成功", b2a3se_id: baseId, s2t3ar: nextStar });
 }
 

@@ -59,13 +59,21 @@ export function monsterArea(row) {
   return Math.max(0, toInt(raw, 0));
 }
 
-export function monsterAvailable(guides, st, id, row, unlockedAreas = null) {
+export function monsterGuideSatisfied(guides, row, claimedTasks = null) {
+  const need = conditionGuide(row);
+  if (need <= 0 || guideDone(guides, need)) return true;
+  // 兼容旧存档：若该怪归属的主线任务（如 101）已被提前领取且跳过了 guide_fin，允许继续击杀以补齐经验。
+  const taskId = toInt(row && row.t2a3sk_id, 0);
+  if (taskId > 0 && claimedTasks && claimedTasks[String(taskId)]) return true;
+  return false;
+}
+
+export function monsterAvailable(guides, st, id, row, unlockedAreas = null, claimedTasks = null) {
   if (!row) return false;
   if (isKilled(st, id)) return false;
   const area = monsterArea(row);
   if (area > 0 && !(unlockedAreas && unlockedAreas.has(area))) return false;
-  const need = conditionGuide(row);
-  if (need > 0 && !guideDone(guides, need)) return false;
+  if (!monsterGuideSatisfied(guides, row, claimedTasks)) return false;
   return true;
 }
 
@@ -89,16 +97,23 @@ export function sortedKilledIds(st) {
     .sort((a, b) => b - a);
 }
 
+export function claimedGuideTasks(player) {
+  const claimed = player && player.state && player.state.core && player.state.core.tasks &&
+    player.state.core.tasks.guide && player.state.core.tasks.guide.claimed;
+  return claimed && typeof claimed === "object" ? claimed : null;
+}
+
 export function availableMonsterIds(ctx) {
   const { guides } = ensureGuideState(ctx.player);
   const { st } = ensureArchState(ctx.player);
   const { set: areas, changed } = areaUnlockedSet(ctx.player, ctx.config);
   if (changed) saveMonsterState(ctx);
+  const claimed = claimedGuideTasks(ctx.player);
   const rows = monsterRows(ctx.config);
   const ids = [];
   for (const [key, row] of Object.entries(rows)) {
     const id = toInt(key, 0);
-    if (id > 0 && monsterAvailable(guides, st, id, row, areas)) ids.push(id);
+    if (id > 0 && monsterAvailable(guides, st, id, row, areas, claimed)) ids.push(id);
   }
   return ids.sort((a, b) => b - a);
 }
@@ -139,10 +154,11 @@ export const MONSTER_HANDLERS = [
     const { st } = ensureArchState(ctx.player);
     const { set: areas, changed } = areaUnlockedSet(ctx.player, ctx.config);
     if (changed) saveMonsterState(ctx);
+    const claimed = claimedGuideTasks(ctx.player);
     return {
       id,
       mon_fc: monsterFc(row),
-      unlock: monsterAvailable(guides, st, id, row, areas) ? 1 : 0,
+      unlock: monsterAvailable(guides, st, id, row, areas, claimed) ? 1 : 0,
     };
     },
   },

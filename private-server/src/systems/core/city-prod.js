@@ -9,6 +9,9 @@ import {
   readConfig,
   parseGain,
   grantRewards,
+  applyPlayerLevelUp,
+  pushPlayerLevelUp,
+  pushRewardTip,
   CURRENCY_NAMES,
   bagCount,
 } from "./state.js";
@@ -186,10 +189,15 @@ export function opProductionCollect(ctx) {
   const capped = capByWarehouse(ctx, t, city, acc.items);
   const rewards = capped.map((it) => ({ id: it.id, num: it.count }));
   let grantedTotal = 0;
+  let lvResult = null;
   if (rewards.length > 0) {
     const granted = grantRewards(coreR.core, rewards, ctx.config);
     grantedTotal = granted.reduce((s, g) => s + toInt(g.num, 0), 0);
+    if (rewards.some((rw) => toInt(rw.id, 0) === 4)) {
+      lvResult = applyPlayerLevelUp(ctx.player, coreR.core, ctx.config);
+    }
   }
+  const leveledUp = !!(lvResult && lvResult.leveledUp);
   b.output_tick = now;
   b.output_stop_tick = 0;
   const response = { c2o3de: 1, m2s3g: "ok", uid, output_tick: now };
@@ -199,7 +207,12 @@ export function opProductionCollect(ctx) {
     playerInfo: grantedTotal > 0,
     after: () => {
       if (grantedTotal > 0) {
+        pushRewardTip(ctx, rewards, 1);
         try { recordProgressionEvent(ctx, 77, 1); } catch { /* ignore */ }
+      }
+      if (leveledUp) {
+        pushPlayerLevelUp(ctx, lvResult);
+        try { recordProgressionEvent(ctx, 86, toInt(ctx.player.level, 1), { mode: "max" }); } catch { /* ignore */ }
       }
     },
   });
@@ -266,9 +279,50 @@ function heroDefOf(config, baseId) {
   return (h && h["2"] && h["2"][String(toInt(baseId, 0))]) || {};
 }
 
-function heroSkillId(config, baseId) {
+function parseIdCsv(raw) {
+  return String(raw || "")
+    .split(",")
+    .map((x) => toInt(x.trim(), 0))
+    .filter((x) => x > 0);
+}
+
+/**
+ * 解析英雄经营/生活技能（hero_sl_skill_cfg["2"] 与 ["3"]）：
+ * - 客户端 13315/13425 渲染进驻列表时查 hero_sl_skill_cfg["2"][skill_id].n2a3me
+ *   和 hero_sl_skill_cfg["3"][100*skill_id+skill_lv].desc_br，不能传战斗技能 ID 或 skill_lv=0。
+ */
+export function heroLifeSkillInfo(config, hero, buildDef = null) {
+  const baseId = toInt(hero && hero.b2a3se_id, 0);
+  const star = Math.max(1, toInt(hero && hero.s2t3ar, 1));
   const def = heroDefOf(config, baseId);
-  return toInt(def.n2o3rmal_skill, 0);
+  const skillIds = parseIdCsv(def.sl_skill);
+  const slCfg = readConfig(config, "hero_sl_skill_cfg") || {};
+  const s2 = slCfg["2"] || {};
+  const s3 = slCfg["3"] || {};
+  const validIds = skillIds.filter((id) => s2[String(id)]);
+  const buildingLabs = new Set(parseIdCsv(buildDef && buildDef.skill_lab));
+  const matched = validIds.find((id) => buildingLabs.has(id));
+  const skillId = matched || validIds[0] || 1;
+
+  let skillLv = 1;
+  let produceAdd = 0;
+  const maxLv = Math.max(1, toInt(s2[String(skillId)] && s2[String(skillId)].m2a3x_lev, 20));
+  for (let lv = 1; lv <= maxLv; lv++) {
+    const row = s3[String(100 * skillId + lv)];
+    if (!row) continue;
+    const reqStar = toInt(row.l2i3mit && row.l2i3mit.hero_star, 0);
+    if (reqStar <= star) {
+      skillLv = lv;
+      produceAdd = toInt(row.a2t3tr && row.a2t3tr.produce_add, produceAdd);
+    }
+  }
+  return {
+    skillId,
+    skillIds: validIds.length > 0 ? validIds : [skillId],
+    skillLv,
+    produceAdd,
+    matched: Boolean(matched),
+  };
 }
 
 export function opHeroList(ctx) {
@@ -280,6 +334,8 @@ export function opHeroList(ctx) {
   if (!b) return failRead(ctx, uid, "建筑不存在", { heros: [] });
   const coreR = ensureCoreR(ctx);
   if (!coreR) return failRead(ctx, uid, "未进入角色", { heros: [] });
+  const t = tables(ctx.config);
+  const def = buildingDef(t, b.id);
   const map = stationedMap(city);
   const heros = [];
   for (const h of coreR.core.heroes.list || []) {
@@ -292,15 +348,16 @@ export function opHeroList(ctx) {
       else { state = 3; archUid = station.uid; }
     }
     const star = Math.max(1, toInt(h.s2t3ar, 1));
+    const sl = heroLifeSkillInfo(ctx.config, h, def);
     heros.push({
       hero_id: baseId,
       star,
-      skill_id: heroSkillId(ctx.config, baseId),
-      skill_lv: 0,
+      skill_id: sl.skillId,
+      skill_lv: sl.skillLv,
       add_rate: star * 100,
       state,
       arch_uid: archUid,
-      skin_id: 0,
+      skin_id: toInt(h.f2a3shion_id, 0),
     });
   }
   return { c2o3de: 1, m2s3g: "ok", uid, heros };

@@ -10,7 +10,7 @@
 // 状态持久化在 player.state.battle.areas.unlocked（区域 id -> 1）。
 // 13324/13325 返回所有区域的真实状态：1=未满足条件、2=条件达成可解锁、
 // 3=已解锁；conds 项为客户端需要的 {key,is_finish,req_val}。
-import { ensureCore, toInt, readConfig, parseGain, grantRewards } from "./state.js";
+import { ensureCore, toInt, readConfig, parseGain, grantRewards, applyPlayerLevelUp, pushPlayerLevelUp } from "./state.js";
 import { recordProgressionEvent } from "../progression.js";
 import { playerInfo } from "./player.js";
 
@@ -231,8 +231,14 @@ export function opUnlockArea(ctx) {
   st.unlocked[String(areaId)] = 1;
   const coreResult = ensureCore(ctx.player, ctx.config);
   const gains = parseGain(String(row.g2a3in || ""));
+  let lvResult = null;
   if (coreResult && coreResult.core && gains.length) {
-    try { grantRewards(coreResult.core, gains, ctx.config); } catch { /* ignore */ }
+    try {
+      grantRewards(coreResult.core, gains, ctx.config);
+      if (gains.some((rw) => toInt(rw.id, 0) === 4)) {
+        lvResult = applyPlayerLevelUp(ctx.player, coreResult.core, ctx.config);
+      }
+    } catch { /* ignore */ }
   }
   saveAreaState(ctx);
   try {
@@ -246,6 +252,7 @@ export function opUnlockArea(ctx) {
       const info = playerInfo(ctx);
       if (info) ctx.send(11101, info);
     } catch { /* ignore */ }
+    pushPlayerLevelUp(ctx, lvResult);
   }
   return { c2o3de: 1, m2s3g: "解锁成功", area_id: areaId };
 }

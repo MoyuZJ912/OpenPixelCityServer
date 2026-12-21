@@ -111,9 +111,14 @@ test("systems/city: 主城建筑修复/升级/队列/加速/取消/新建/背包
   });
 
   await t.test("13301 修复→13309 免费加速结算；推 13311/13302/13307/11101；推进主线修复任务", async () => {
-    // 推进主线到 102（修复住房）：击杀引导怪 6/7，领取 101
-    assert.equal((await call(13417, { id: 6 })).res.c2o3de, 1);
-    assert.equal((await call(13417, { id: 7 })).res.c2o3de, 1);
+    // 推进主线到 102（修复住房）：击杀 t2a3sk_id=101 的引导怪 4/5，领取 101
+    player.state.battle.guides = player.state.battle.guides || { completed: {}, current: 0 };
+    player.state.battle.guides.completed = {
+      ...(player.state.battle.guides.completed || {}),
+      "100045": 1,
+    };
+    assert.equal((await call(13417, { id: 4 })).res.c2o3de, 1);
+    assert.equal((await call(13417, { id: 5 })).res.c2o3de, 1);
     const beforeClaim = await call(16030);
     assert.equal(beforeClaim.res.sign, 1);
     assert.equal(beforeClaim.res.task_list[0].id, 101);

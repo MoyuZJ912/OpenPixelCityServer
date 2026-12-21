@@ -1,8 +1,10 @@
 // systems/core · 背包/道具使用/道具数量查询
 import {
   ensureCore, toInt, findBagItem, removeBagItem, bagItemView, bagTypeForBase,
-  itemConfig, readGiftRewards, grantRewards, addCurrency, addBagItem, nowSec,
+  itemConfig, readGiftRewards, grantRewards, applyPlayerLevelUp, pushPlayerLevelUp, addCurrency,
+  readConfig, parseGain, nowSec, CURRENCY_NAMES,
 } from "./state.js";
+import { playerInfo } from "./player.js";
 
 function need(ctx) {
   if (!ctx.player) return null;
@@ -82,11 +84,18 @@ export function useItem(ctx) {
   const gift = readGiftRewards(ctx.config, base);
   const removed = [];
   const changed = [];
+  let currencyChanged = false;
+  let gotPlayerExp = false;
   if (gift.length > 0) {
-    // 礼包/宝箱：每次使用随机获得 g4i5ft_cfg 中该道具的一条奖励
+    // 礼包/宝箱：若客户端通过 a2r3gs 传了明确选择项则发放对应条目，否则随机抽取 g4i5ft_cfg 中该道具的一条奖励
+    const args = Array.isArray(ctx.data.a2r3gs) ? ctx.data.a2r3gs : [];
+    const reqPickBase = args.length > 0 ? toInt(args[0]?.v, 0) : 0;
+    const reqPickRow = reqPickBase > 0 ? gift.find((g) => g.id === reqPickBase) : null;
     for (let i = 0; i < num; i++) {
-      const pick = gift[Math.floor(Math.random() * gift.length)];
+      const pick = reqPickRow || gift[Math.floor(Math.random() * gift.length)];
       if (!pick || pick.id <= 0 || pick.num <= 0) continue;
+      if (pick.id === 4) gotPlayerExp = true;
+      if (CURRENCY_NAMES[pick.id]) currencyChanged = true;
       const granted = grantRewards(core, [pick], ctx.config);
       for (const g of granted) {
         if (g.type === "item" && g.bagUid) {
@@ -95,20 +104,121 @@ export function useItem(ctx) {
         }
       }
     }
-  } else if (base === 20300002) {
-    // 体力秘药：恢复体力（v2i3gour，CurrencyId=7）
+  } else if (base === 20300002 || base === 36000000) {
+    // 体力秘药 / 夏日秘药：恢复体力（v2i3gour，CurrencyId=7）
     addCurrency(core, "v2i3gour", num);
+    currencyChanged = true;
+  } else if (toInt(cfg.c2l3ass, 0) === 6 && toInt(cfg.s2u3bclass, 0) === 1) {
+    // 英雄皮肤激活道具（class=6, sub=1）：查 h4e5ro_fashion_cfg[1] 匹配 i2t3em_id 激活或升星皮肤
+    const fashionTbl = readConfig(ctx.config, "h4e5ro_fashion_cfg")?.["1"] || {};
+    const matched = Object.values(fashionTbl).filter((row) => row && toInt(row.i2t3em_id, 0) === base);
+    if (matched.length === 0) return { c2o3de: 0, m2s3g: "该皮肤配置不存在" };
+    const heroBaseId = toInt(matched[0].h2e3ro_id, 0);
+    const fashionId = toInt(matched[0].f2a3shion_id, 0);
+    const maxStar = Math.max(1, ...matched.map((row) => toInt(row.s2t3ar, 0)));
+    if (!ctx.player.state.heroExt || typeof ctx.player.state.heroExt !== "object") {
+      ctx.player.state.heroExt = {};
+    }
+    const ext = ctx.player.state.heroExt;
+    if (!ext.fashions || typeof ext.fashions !== "object") ext.fashions = {};
+    const heroKey = String(heroBaseId);
+    if (!ext.fashions[heroKey] || typeof ext.fashions[heroKey] !== "object") ext.fashions[heroKey] = {};
+    const curStar = toInt(ext.fashions[heroKey][String(fashionId)], 0);
+    if (curStar >= maxStar) return { c2o3de: 0, m2s3g: "该皮肤已激活或满星" };
+    const nextStar = Math.min(maxStar, curStar + num);
+    const usedNum = nextStar - curStar;
+    ext.fashions[heroKey][String(fashionId)] = nextStar;
+    for (const h of core.heroes?.list || []) {
+      if (toInt(h.b2a3se_id, 0) === heroBaseId && toInt(h.f2a3shion_id, 0) === 0) {
+        h.f2a3shion_id = fashionId;
+      }
+    }
+    num = usedNum;
+  } else if (toInt(cfg.c2l3ass, 0) === 10 && toInt(cfg.s2u3bclass, 0) === 1) {
+    // 特殊聊天气泡激活道具（60001046/60002046 等）
+    const p = core.profile || (core.profile = {});
+    const bubbles = Array.isArray(p.ownedBubbles) ? p.ownedBubbles : (p.ownedBubbles = []);
+    if (!bubbles.some((x) => toInt(x.b2u3bble_id, 0) === base)) {
+      bubbles.push({ b2u3bble_id: base, t2i3me: nowSec() });
+    } else {
+      return { c2o3de: 0, m2s3g: "该聊天气泡已激活" };
+    }
+  } else if (toInt(cfg.c2l3ass, 0) === 7) {
+    // 装扮类道具（class=7）：按 i4t5em_cfg.s2u3bclass 分发（1=气泡、2=称号、3=头像框）
+    const p = core.profile || (core.profile = {});
+    const now = nowSec();
+    const unlockTimed = (key, idKey) => {
+      const list = Array.isArray(p[key]) ? p[key] : (p[key] = []);
+      if (!list.some((x) => toInt(x[idKey], 0) === base)) list.push({ [idKey]: base, t2i3me: now });
+    };
+    const sub = toInt(cfg.s2u3bclass, 0);
+    const label = `${cfg.n2a3me || ""}${cfg.d2e3sc || ""}`;
+    if (sub === 1) unlockTimed("ownedBubbles", "b2u3bble_id");
+    else if (sub === 2) unlockTimed("ownedTitles", "t2i3tle_id");
+    else if (sub === 3) unlockTimed("ownedFrames", "f2r3ame_id");
+    else if (label.includes("气泡")) unlockTimed("ownedBubbles", "b2u3bble_id");
+    else if (label.includes("头像框")) unlockTimed("ownedFrames", "f2r3ame_id");
+    else if (label.includes("称号")) unlockTimed("ownedTitles", "t2i3tle_id");
+    else {
+      const icons = Array.isArray(p.ownedIcons) ? p.ownedIcons : (p.ownedIcons = []);
+      if (!icons.includes(String(base))) icons.push(String(base));
+    }
+  } else if (toInt(cfg.c2l3ass, 0) === 24) {
+    // 挂机时长资源包（class=24）：按 m4a5in_guard_cfg[3] 当前关卡挂机分钟产出计算
+    // sub=1 金币(id=2)、sub=2 英雄经验(id=3)、sub=3 金币+英雄经验
+    const sub = toInt(cfg.s2u3bclass, 0);
+    const m = String(cfg.n2a3me || "").match(/(\d+)\s*小时/);
+    const hours = m ? toInt(m[1], 0) : (base % 100);
+    if (hours <= 0 || ![1, 2, 3].includes(sub)) {
+      return { c2o3de: 0, m2s3g: "该道具效果暂未实现" };
+    }
+    const guardCfg = readConfig(ctx.config, "m4a5in_guard_cfg");
+    const guardTable = guardCfg && guardCfg["3"] && typeof guardCfg["3"] === "object" ? guardCfg["3"] : {};
+    const curGuard = toInt(ctx.player?.state?.battle?.mainline?.guard, 0) || 101001;
+    const row = guardTable[String(curGuard)] || guardTable["101001"];
+    if (!row) return { c2o3de: 0, m2s3g: "挂机配置缺失" };
+    const perMin = new Map();
+    for (const raw of [row.h2a3ng_up_normal, row.build_hang_up]) {
+      for (const g of parseGain(typeof raw === "string" ? raw : "")) {
+        if (g.id > 0 && g.num > 0) perMin.set(g.id, (perMin.get(g.id) || 0) + g.num);
+      }
+    }
+    const totalMinutes = hours * 60 * num;
+    const wantCoin = sub === 1 || sub === 3;
+    const wantHeroExp = sub === 2 || sub === 3;
+    let grantedAny = false;
+    if (wantCoin && (perMin.get(2) || 0) > 0) {
+      addCurrency(core, "c2o3in", perMin.get(2) * totalMinutes);
+      grantedAny = true;
+    }
+    if (wantHeroExp && (perMin.get(3) || 0) > 0) {
+      addCurrency(core, "h2e3ro_exp", perMin.get(3) * totalMinutes);
+      grantedAny = true;
+    }
+    if (!grantedAny) return { c2o3de: 0, m2s3g: "该道具效果暂未实现" };
+    currencyChanged = true;
+  } else if (base === 9999995 || base === 9999996) {
+    // 1元礼品券：折算等值充值积分/星钻（避免无法使用）
+    addCurrency(core, "g2o3ld", num * 10);
+    currencyChanged = true;
   } else {
     // 其他可用道具的效果不在 core 范围，保持状态不变，诚实返回失败
     return { c2o3de: 0, m2s3g: "该道具效果暂未实现" };
   }
 
-  const before = { ...item };
+  const lvResult = gotPlayerExp ? applyPlayerLevelUp(ctx.player, core, ctx.config) : null;
   removeBagItem(core, uid, num);
   if (findBagItem(core, uid)) changed.push(findBagItem(core, uid));
   else removed.push({ i2d: uid, b2a3se_id: base });
   save(ctx, true);
   pushBagSync(ctx, removed, changed);
+  if (currencyChanged && typeof ctx.send === "function") {
+    try {
+      const view = playerInfo(ctx);
+      if (view) ctx.send(11101, view);
+    } catch { /* ignore */ }
+  }
+  pushPlayerLevelUp(ctx, lvResult);
   return { c2o3de: 1, m2s3g: "使用成功" };
 }
 
@@ -137,6 +247,6 @@ export function itemCount(ctx) {
 
 export const BAG_HANDLERS = [
   { id: 11301, fn: bagList, status: "implemented", path: "systems/core/bag.js", note: "按页签读取真实背包" },
-  { id: 11305, fn: useItem, status: "partial", path: "systems/core/bag.js", note: "使用道具：礼包/宝箱按 g4i5ft_cfg 随机发奖、体力秘药加体力；其他可使用道具返回失败（不消费）" },
+  { id: 11305, fn: useItem, status: "partial", path: "systems/core/bag.js", note: "使用道具：g4i5ft_cfg 宝箱(支持 a2r3gs 指定或随机)、体力/夏日秘药加体力、class=6:1 按 h4e5ro_fashion_cfg 激活/升星英雄皮肤、class=7/10:1 解锁气泡/称号/头像框、class=24 按主线挂机分钟产出折算金币/英雄经验、9999995/9999996 礼品券折算星钻；无配置表的 29 个幸运福袋与活动币诚实拒绝不消费" },
   { id: 11312, fn: itemCount, status: "implemented", path: "systems/core/bag.js", note: "按 base_id 查询持有数量" },
 ];

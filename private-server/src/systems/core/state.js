@@ -561,6 +561,27 @@ export function ensureCore(player, config) {
   return { core, changed };
 }
 
+/**
+ * 按当前英雄列表汇总角色战力并同步 core.f2c / core.maxFc（兼容 int64 "hi~lo" 战力字段）。
+ */
+export function syncPlayerFc(core, config) {
+  if (!core || typeof core !== "object") return { f2c: 0, maxFc: 0, changed: false };
+  const heroes = Array.isArray(core.heroes && core.heroes.list) ? core.heroes.list : [];
+  let sum = 0;
+  for (const h of heroes) {
+    if (!h) continue;
+    sum += Math.max(0, fromInt64(h.f2c, 0), heroPower(h, config));
+  }
+  const prevFc = Math.max(0, fromInt64(core.f2c, 0));
+  const prevMax = Math.max(0, fromInt64(core.maxFc, 0));
+  const nextFc = sum > 0 ? sum : prevFc;
+  const nextMax = Math.max(prevMax, nextFc);
+  const changed = nextFc !== prevFc || nextMax !== prevMax;
+  if (nextFc !== prevFc) core.f2c = nextFc;
+  if (nextMax !== prevMax) core.maxFc = nextMax;
+  return { f2c: nextFc, maxFc: nextMax, changed };
+}
+
 // ---------- 货币 ----------
 
 export function currencyName(type) {
@@ -699,6 +720,68 @@ export function grantRewards(core, rewards, config) {
     }
   }
   return granted;
+}
+
+/**
+ * 按 e4x5p_cfg[1] 将 core.currency.e2x3p 结算为玩家等级（player.level）与剩余经验。
+ * 与 battle/mainline.js grantRewardAndLevel 保持完全一致的逐级扣除口径。
+ */
+export function applyPlayerLevelUp(player, core, config) {
+  const oldLevel = Math.max(1, toInt(player && player.level, 1));
+  const oldExp = Math.max(0, toInt(core && core.currency && core.currency.e2x3p, 0));
+  if (!player || !core || !core.currency) {
+    return { oldLevel, oldExp, level: oldLevel, exp: oldExp, leveledUp: false };
+  }
+  const table = readConfigTable(config, "e4x5p_cfg");
+  const rows = table && table["1"] && typeof table["1"] === "object" ? table["1"] : {};
+  let level = oldLevel;
+  let exp = oldExp;
+  while (level < 300) {
+    const row = rows[String(level)];
+    if (!row) break;
+    const need = Math.max(1, toInt(row.e2x3p, 0));
+    if (exp < need) break;
+    exp -= need;
+    level += 1;
+  }
+  player.level = level;
+  core.currency.e2x3p = exp;
+  return { oldLevel, oldExp, level, exp, leveledUp: level > oldLevel };
+}
+
+/** 角色升级时推送 11112（触发客户端 zjsj 主角升级弹窗与引导 bc1ejm.zjsj）。 */
+export function pushPlayerLevelUp(ctx, levelResult) {
+  if (!ctx || typeof ctx.send !== "function" || !levelResult) return false;
+  const oldLv = toInt(levelResult.oldLevel, 0);
+  const lv = toInt(levelResult.level, 0);
+  const leveledUp = levelResult.leveledUp === true || (oldLv > 0 && lv > oldLv);
+  if (!leveledUp || lv <= 1) return false;
+  try {
+    ctx.send(11112, { l2e3v: lv });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 推送 11311 通用「获得物品」动画弹窗（Bc1ecmgetrwdlx.bc1ecmtip=1 / bc1esigtip=2）。 */
+export function pushRewardTip(ctx, rewards, type = 1) {
+  if (!ctx || typeof ctx.send !== "function") return false;
+  const list = [];
+  for (const rw of rewards || []) {
+    const id = toInt(rw && (rw.id ?? rw.b2a3se_id ?? rw.base_id), 0);
+    const num = toInt(rw && (rw.num ?? rw.n2u3m ?? rw.count), 0);
+    if (id > 0 && num > 0) {
+      list.push({ i2d: 0, b2a3se_id: id, b2i3nd: 1, n2u3m: `0~${num}`, e2x3attr: [] });
+    }
+  }
+  if (!list.length) return false;
+  try {
+    ctx.send(11311, { t2y3pe: toInt(type, 1), l2i3st: list });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** 检查并扣除一组 {id, num}（货币或物品），失败不改状态。 */

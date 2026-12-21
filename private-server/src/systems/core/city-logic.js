@@ -15,7 +15,7 @@ import {
   bagCount,
 } from "./state.js";
 import { recordProgressionEvent } from "../progression.js";
-import { syncGuideTriggers } from "../guide-engine.js";
+import { syncGuideTriggers, buildingTaskTypesForArch } from "../guide-engine.js";
 import { playerInfo } from "./player.js";
 
 // 客户端 ArchState：0 None、1 ToRepair、2 Repairing、3 RepairEnd、
@@ -129,8 +129,31 @@ export function isWorkingState(st) {
   return st === ARCH_STATE.REPAIRING || st === ARCH_STATE.BUILDING || st === ARCH_STATE.UPGRADE;
 }
 
-export function buildingView(b, now) {
+export function computeIsFree(t, player, b, now) {
+  if (!b || !t) return 0;
   const st = now === undefined ? toInt(b.state, 0) : effectiveState(b, now);
+  if (st !== ARCH_STATE.USE) return 0;
+  const def = buildingDef(t, b.id);
+  const maxStationed = Math.max(0, toInt(def && def.max_stationed, 0));
+  if (maxStationed <= 0) return 0;
+  const bLv = toInt(b.level, 0);
+  const cLv = cityLevel(player);
+  let unlocked = 0;
+  for (let pos = 1; pos <= maxStationed; pos++) {
+    const slot = t.slots && t.slots[String(10 * toInt(b.id, 0) + pos)];
+    if (!slot) { unlocked += 1; continue; }
+    if (toInt(slot.bulid_lev, 0) > bLv) continue;
+    const cond = slot.c2o3nditions;
+    if (cond && typeof cond === "object" && toInt(cond.city_lev, 0) > cLv) continue;
+    unlocked += 1;
+  }
+  const used = buildingHeroes(b).filter((h) => toInt(h && h.hero_id, 0) > 0).length;
+  return used < unlocked ? 1 : 0;
+}
+
+export function buildingView(b, now, t = null, player = null) {
+  const st = now === undefined ? toInt(b.state, 0) : effectiveState(b, now);
+  const isFree = t ? computeIsFree(t, player, b, now) : toInt(b.is_free, 0);
   return {
     uid: toInt(b.uid, 0),
     id: toInt(b.id, 0),
@@ -145,13 +168,13 @@ export function buildingView(b, now) {
     prosperity: toInt(b.prosperity, 0),
     output_tick: toInt(b.output_tick, 0),
     output_stop_tick: toInt(b.output_stop_tick, 0),
-    is_free: toInt(b.is_free, 0),
+    is_free: isFree,
   };
 }
 
-export function cityView(city, now) {
+export function cityView(city, now, t = null, player = null) {
   if (!city || !Array.isArray(city.buildings)) return [];
-  return city.buildings.map((b) => buildingView(b, now));
+  return city.buildings.map((b) => buildingView(b, now, t, player));
 }
 
 export function levelRow(t, buildId, level) {
@@ -273,12 +296,46 @@ export function repairTypeMap(config) {
   return map;
 }
 
-export function recordRepairProgress(ctx, buildId) {
-  const type = repairTypeMap(ctx.config).get(toInt(buildId, 0)) || 0;
-  if (type) recordProgressionEvent(ctx, type, 1);
-  else {
-    try { syncGuideTriggers(ctx); } catch { /* ignore */ }
+export function syncCityProsperity(player, city, config) {
+  if (!player || !city || !Array.isArray(city.buildings)) {
+    return { total: 0, increased: false, changed: false };
   }
+  const r = ensureCore(player, config);
+  if (!r || !r.core || !r.core.currency) {
+    return { total: 0, increased: false, changed: false };
+  }
+  let fromBuildings = 0;
+  for (const b of city.buildings) {
+    if (b && toInt(b.state, 0) >= ARCH_STATE.USE) {
+      fromBuildings += Math.max(0, toInt(b.prosperity, 0));
+    }
+  }
+  const prev = Math.max(0, toInt(r.core.currency.prosperity, 0));
+  const next = Math.max(prev, fromBuildings);
+  const changed = next !== prev;
+  if (changed) r.core.currency.prosperity = next;
+  return { total: next, increased: next > prev, changed: changed || r.changed };
+}
+
+export function recordRepairProgress(ctx, buildId, kind = "repair", totalProsperity = 0) {
+  const types = buildingTaskTypesForArch(ctx.config, toInt(buildId, 0), kind === "upgrade" ? "upgrade" : "repair");
+  const fallback = types.length ? types : (() => {
+    const t = repairTypeMap(ctx.config).get(toInt(buildId, 0)) || 0;
+    return t ? [t] : [];
+  })();
+  let fired = false;
+  for (const type of fallback) {
+    if (type) {
+      recordProgressionEvent(ctx, type, 1, { sync: false });
+      fired = true;
+    }
+  }
+  if (totalProsperity > 0) {
+    recordProgressionEvent(ctx, 108, totalProsperity, { mode: "max", sync: false });
+    fired = true;
+  }
+  try { syncGuideTriggers(ctx); } catch { /* ignore */ }
+  return fired;
 }
 
 export function requiredCityLev(t, def, row, uid) {
@@ -313,7 +370,9 @@ export function refundCost(ctx, cost) {
 export function pushCityUpdate(ctx, city, now, opts = {}) {
   if (!ctx || typeof ctx.send !== "function") return;
   const building = opts.building || null;
-  const archs = cityView(city, now);
+  const t = tables(ctx.config);
+  if (building) building.is_free = computeIsFree(t, ctx.player, building, now);
+  const archs = cityView(city, now, t, ctx.player);
   try { ctx.send(13311, { archs }); } catch { /* ignore */ }
   if (building) {
     const kv = [];
@@ -392,15 +451,26 @@ export function failWith(ctx, uid, msg, extra) {
 
 export function okResult(ctx, city, now, response, opts = {}) {
   const building = opts.building || null;
-  const def = opts.def || (building ? buildingDef(tables(ctx.config), building.id) : null);
+  const t = tables(ctx.config);
+  const def = opts.def || (building ? buildingDef(t, building.id) : null);
+  if (building) building.is_free = computeIsFree(t, ctx.player, building, now);
+  // 先同步繁荣度进 core.currency.prosperity，确保 save 与 11101 推送均携带最新值。
+  const prosp = building ? syncCityProsperity(ctx.player, city, ctx.config) : { total: 0, increased: false, changed: false };
   const after = () => {
     if (!opts.noPush) pushCityUpdate(ctx, city, now, {
       building,
       def,
       catalog: !!opts.catalog,
     });
-    if (opts.playerInfo) pushPlayerInfo(ctx);
-    if (opts.progression) recordRepairProgress(ctx, opts.progressionBuildId || (building && building.id));
+    if (opts.playerInfo || prosp.increased) pushPlayerInfo(ctx);
+    if (opts.progression || prosp.increased) {
+      recordRepairProgress(
+        ctx,
+        opts.progressionBuildId || (building && building.id),
+        opts.progressionKind || "repair",
+        prosp.increased ? prosp.total : 0,
+      );
+    }
     if (typeof opts.after === "function") opts.after();
   };
   return { response, save: true, after };
@@ -468,7 +538,7 @@ export function opStartWork(ctx) {
     finishWork(b, row, target, now, initArchPrevOutput(t));
     return okResult(ctx, city, now, {
       c2o3de: 1, m2s3g: "ok", uid, state: ARCH_STATE.USE, total_sec: 0, finish_tick: 0,
-    }, { building: b, def, progression: kind === "repair", playerInfo: true });
+    }, { building: b, def, progression: true, progressionKind: kind, playerInfo: true });
   }
   b.state = kind === "repair" ? ARCH_STATE.REPAIRING : ARCH_STATE.UPGRADE;
   b.finish_tick = finish;
@@ -489,7 +559,7 @@ export function finishWork(b, row, target, now, initPrev = 0) {
   b.total_sec = 0;
   b.finish_tick = 0;
   b.build_tick = 0;
-  b.is_free = 1;
+  b.is_free = 0;
   b.pending_from = undefined;
   b.pending_target = undefined;
   b.pending_cost = [];
@@ -535,15 +605,17 @@ export function opSettleWork(ctx) {
     prosperity: toInt(b.prosperity, 0),
     pops: [],
   };
-  // 只有“修复”推进主线/官职修复任务；新建与升级不重复计数。
+  const kind = from === ARCH_STATE.TO_REPAIR || from === 1 ? "repair" : from === 4 ? "build" : "upgrade";
+  // 修复、新建、升级均同步对应主线/官职任务及繁荣度(108)。
   return okResult(ctx, city, now, response, {
     building: b,
     def: buildingDef(t, b.id),
-    progression: from === ARCH_STATE.TO_REPAIR || from === 1,
+    progression: true,
+    progressionKind: kind,
     playerInfo: true,
     after: () => {
       if (oldProsperity !== toInt(b.prosperity, 0)) {
-        // 繁荣度已写入建筑；相关推送由 13311 全量刷新。
+        // 繁荣度已写入建筑并同步 core.currency.prosperity；相关推送由 13311/11101 刷新。
       }
     },
   });
@@ -598,12 +670,14 @@ export function opSpeedWork(ctx) {
       : (from === 4 ? 1 : from === 8 ? toInt(b.level, 0) + 1 : Math.max(1, toInt(b.level, 0)));
     const row = levelRow(t, b.id, target) || {};
     finishWork(b, row, target, now, initArchPrevOutput(t));
+    const kind = from === ARCH_STATE.TO_REPAIR || from === 1 ? "repair" : from === 4 ? "build" : "upgrade";
     return okResult(ctx, city, now, {
       c2o3de: 1, m2s3g: "ok", uid, state: ARCH_STATE.USE, total_sec: 0, finish_tick: 0,
     }, {
       building: b,
       def: buildingDef(t, b.id),
-      progression: from === ARCH_STATE.TO_REPAIR || from === 1,
+      progression: true,
+      progressionKind: kind,
       playerInfo: true,
     });
   }
@@ -728,7 +802,14 @@ export function opBuild(ctx) {
     m2s3g: "ok",
     arch: [buildingView(b, now)],
   };
-  return okResult(ctx, city, now, response, { building: b, def, playerInfo: true, catalog: true });
+  return okResult(ctx, city, now, response, {
+    building: b,
+    def,
+    progression: duration <= 0,
+    progressionKind: "build",
+    playerInfo: true,
+    catalog: true,
+  });
 }
 
 export function opPack(ctx) {
@@ -892,9 +973,9 @@ export function opMeta(ctx) {
   const coreR = ensureCore(ctx.player, ctx.config);
   const r = ensureCityState(ctx.player);
   const city = r.city;
-  if (coreR && coreR.changed) savePlayer(ctx);
+  const prosp = city ? syncCityProsperity(ctx.player, city, ctx.config) : { changed: false };
+  if ((coreR && coreR.changed) || r.changed || prosp.changed) savePlayer(ctx);
   const now = ctx.serverNow || Math.floor(Date.now() / 1000);
-  if (r.changed) savePlayer(ctx);
   return city ? cityMeta(ctx, city, now) : {
     settled_hero_count: 0, hero_count: heroCount(ctx.player), build_arch_count: 0, arch_count: BUILD_QUEUE_LIMIT,
   };

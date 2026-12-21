@@ -7,9 +7,12 @@ import {
   readConfig,
   parseGain,
   grantRewards,
+  applyPlayerLevelUp,
+  pushPlayerLevelUp,
   consumeRewards,
   getCurrency,
 } from "../core/state.js";
+import { recordProgressionEvent } from "../progression.js";
 import {
   ARCH_STATE,
   ensureCityState,
@@ -197,10 +200,20 @@ function prosperityUpgrade(ctx) {
     return { c2o3de: 0, m2s3g: `繁荣度不足（需要${need}）`, prosperity_lv: curLv };
   }
   const rewards = parseGain(String(nextRow.r2e3ward || ""));
-  if (rewards.length > 0) grantRewards(coreR.core, rewards, ctx.config);
+  let lvResult = null;
+  if (rewards.length > 0) {
+    grantRewards(coreR.core, rewards, ctx.config);
+    if (rewards.some((rw) => toInt(rw.id, 0) === 4)) {
+      lvResult = applyPlayerLevelUp(ctx.player, coreR.core, ctx.config);
+    }
+  }
   bucket.prosperityLv = nextLv;
   savePlayer(ctx);
   if (rewards.length > 0) push11101(ctx);
+  pushPlayerLevelUp(ctx, lvResult);
+  try {
+    recordProgressionEvent(ctx, 102, nextLv, { mode: "max" });
+  } catch { /* ignore */ }
   return { c2o3de: 1, m2s3g: "ok", prosperity_lv: nextLv };
 }
 
@@ -356,11 +369,23 @@ function fastProduceExec(ctx) {
   const rewards = prod
     .filter((p) => !id || p.id === id)
     .map((p) => ({ id: p.id, num: Math.max(1, p.num * 60 * times) }));
-  if (rewards.length > 0) grantRewards(coreR.core, rewards, ctx.config);
+  let lvResult = null;
+  if (rewards.length > 0) {
+    grantRewards(coreR.core, rewards, ctx.config);
+    if (rewards.some((rw) => toInt(rw.id, 0) === 4)) {
+      lvResult = applyPlayerLevelUp(ctx.player, coreR.core, ctx.config);
+    }
+  }
+  const leveledUp = !!(lvResult && lvResult.leveledUp);
   entry.freeUsed = toInt(entry.freeUsed, 0) + useFree;
   entry.payUsed = toInt(entry.payUsed, 0) + usePay;
   savePlayer(ctx);
   push11101(ctx);
+  pushPlayerLevelUp(ctx, lvResult);
+  try {
+    recordProgressionEvent(ctx, 78, times);
+    if (leveledUp) recordProgressionEvent(ctx, 86, toInt(ctx.player.level, 1), { mode: "max" });
+  } catch { /* ignore */ }
   return {
     c2o3de: 1,
     m2s3g: "ok",
@@ -543,10 +568,17 @@ function mainEventBuyGift(ctx) {
     return fail("资源不足");
   }
   const rewards = parseGain(String(row.r2e3ward || ""));
-  if (rewards.length > 0) grantRewards(coreR.core, rewards, ctx.config);
+  let lvResult = null;
+  if (rewards.length > 0) {
+    grantRewards(coreR.core, rewards, ctx.config);
+    if (rewards.some((rw) => toInt(rw.id, 0) === 4)) {
+      lvResult = applyPlayerLevelUp(ctx.player, coreR.core, ctx.config);
+    }
+  }
   ev.bought.push(key);
   savePlayer(ctx);
   push11101(ctx);
+  pushPlayerLevelUp(ctx, lvResult);
   return { code: 1, msg: "ok", gift_id: giftId, stage };
 }
 

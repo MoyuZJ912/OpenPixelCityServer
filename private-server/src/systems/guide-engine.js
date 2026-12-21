@@ -79,11 +79,165 @@ function officerLevel(player) {
   return Math.max(1, int(v && v.level, 1));
 }
 
-/** 与 task.js 共用的状态/等级派生值；返回 null 表示用持久化 progress。 */
+const ARCH_CFG = "architecture_cfg";
+const OFFICER_CFG = "o4f5ficer_cfg";
+const buildingTaskCache = new WeakMap();
+
+function archNameMap(config) {
+  const arch = table(config, ARCH_CFG);
+  const defs = arch && arch["2"];
+  const map = new Map();
+  if (defs && typeof defs === "object") {
+    for (const [id, row] of Object.entries(defs)) {
+      if (row && row.n2a3me) map.set(String(row.n2a3me), int(id, 0));
+    }
+  }
+  return map;
+}
+
+function parseBuildingTaskDesc(desc, nameToId) {
+  const s = String(desc || "");
+  if (!s || !nameToId || !nameToId.size) return null;
+  const up = s.match(/升级(\d+)座(.+?)至(\d+)级/);
+  if (up) {
+    const archId = nameToId.get(up[2]);
+    if (archId > 0) return { kind: "upgrade", archId, needLv: Math.max(1, int(up[3], 1)) };
+  }
+  const rep = s.match(/(?:完成(\d+)座(.+?)的(?:修复|建造)|修复(\d+)座(.+?))(?:。|$)/);
+  if (rep) {
+    const archId = nameToId.get(rep[2] || rep[4]);
+    if (archId > 0) return { kind: "repair", archId, needLv: 1 };
+  }
+  return null;
+}
+
+/** 从 main_task_cfg[2] / o4f5ficer_cfg[2] 解析建筑 id -> 任务类型映射（含修复/建造/雕塑/升级）。 */
+export function buildingTaskTypesForArch(config, archId, kind = "repair") {
+  const id = int(archId, 0);
+  if (!id || !config || typeof config !== "object") return [];
+  let index = buildingTaskCache.get(config);
+  if (!index) {
+    index = { names: archNameMap(config), byArch: new Map() };
+    const register = (taskType, meta) => {
+      if (!taskType || !meta) return;
+      let entry = index.byArch.get(meta.archId);
+      if (!entry) {
+        entry = { repair: new Set(), upgrade: new Set() };
+        index.byArch.set(meta.archId, entry);
+      }
+      entry[meta.kind].add(taskType);
+    };
+    const mainCfg = table(config, MAIN_TASK_CFG);
+    for (const row of Object.values((mainCfg && mainCfg["2"]) || {})) {
+      if (!row) continue;
+      register(int(row.t2a3sk_type, 0), parseBuildingTaskDesc(row.d2e3sc, index.names));
+    }
+    const offCfg = table(config, OFFICER_CFG);
+    for (const row of Object.values((offCfg && offCfg["2"]) || {})) {
+      if (!row) continue;
+      register(int(row.t2a3sk_type, 0), parseBuildingTaskDesc(row.t2i3ps, index.names));
+    }
+    buildingTaskCache.set(config, index);
+  }
+  const entry = index.byArch.get(id);
+  if (!entry) return [];
+  return [...(kind === "upgrade" ? entry.upgrade : entry.repair)];
+}
+
+export function sumCompletedBuildingProsperity(player) {
+  const city = player && player.state && player.state.battle && player.state.battle.city;
+  const list = city && Array.isArray(city.buildings) ? city.buildings : [];
+  let sum = 0;
+  for (const b of list) {
+    if (b && int(b.state, 0) >= 8) sum += Math.max(0, int(b.prosperity, 0));
+  }
+  return sum;
+}
+
+function countCompletedBuildings(player, archId, minLv) {
+  const city = player && player.state && player.state.battle && player.state.battle.city;
+  if (!city || typeof city !== "object") return 0;
+  let count = 0;
+  for (const list of [city.buildings, city.packed]) {
+    if (!Array.isArray(list)) continue;
+    for (const b of list) {
+      if (b && int(b.id, 0) === archId && int(b.state, 0) >= 8 && int(b.level, 0) >= minLv) {
+        count += 1;
+      }
+    }
+  }
+  return count;
+}
+
+/** 与 task.js / officer.js 共用的状态派生值；返回 null 表示沿用持久化 progress。 */
 export function deriveMainTaskValue(player, config, row, core) {
   const type = int(row && row.t2a3sk_type, 0);
   if (type === 86) return Math.max(1, int(player && player.level, 1));
   if (type === 81 || type === 100) return officerLevel(player);
+  if (type === 1) {
+    const guard = int(player && player.state && player.state.battle && player.state.battle.mainline &&
+      player.state.battle.mainline.guard, 0);
+    return guard > 0 ? guard : null;
+  }
+  if (type === 108) {
+    const curProsp = Math.max(0, int(core && core.currency && core.currency.prosperity, 0));
+    const total = Math.max(curProsp, sumCompletedBuildingProsperity(player));
+    return total > 0 ? total : null;
+  }
+  if (type === 102) {
+    const prospLv = int(player && player.state && player.state.miscExt &&
+      player.state.miscExt.city && player.state.miscExt.city.prosperityLv, 0);
+    return prospLv > 0 ? prospLv : null;
+  }
+  if (type === 83) {
+    const unlocked = player && player.state && player.state.battle &&
+      player.state.battle.areas && player.state.battle.areas.unlocked;
+    if (!unlocked || typeof unlocked !== "object") return null;
+    let count = 0;
+    for (const [k, v] of Object.entries(unlocked)) {
+      if (v && int(k, 0) > 0 && int(k, 0) !== 99) count += 1;
+    }
+    return count > 0 ? count : null;
+  }
+  if (type === 84) {
+    const types = player && player.state && player.state.economy &&
+      player.state.economy.recruit && player.state.economy.recruit.types;
+    if (!types || typeof types !== "object") return null;
+    let sum = 0;
+    for (const st of Object.values(types)) {
+      sum += Math.max(0, int(st && st.sum_count, 0));
+    }
+    return sum > 0 ? sum : null;
+  }
+  if (type === 105) {
+    const ml = player && player.state && player.state.battle && player.state.battle.mainline;
+    const rewarded = ml && Array.isArray(ml.rewarded) ? ml.rewarded.length : 0;
+    const chapter = int(ml && ml.chapter, 0);
+    const total = Math.max(rewarded, chapter);
+    return total > 0 ? total : null;
+  }
+  if (type === 106) {
+    const heroes = (core && core.heroes && Array.isArray(core.heroes.list)) ? core.heroes.list : [];
+    const equipped = heroes.reduce((sum, h) => sum + (Array.isArray(h && h.e2q3uip_list) ? h.e2q3uip_list.length : 0), 0);
+    return equipped > 0 ? equipped : null;
+  }
+  if (type === 79) {
+    // 生产进驻：直接统计主城所有建筑当前已进驻的英雄总数，确保任务出现前提前进驻也能立即识别。
+    const city = player && player.state && player.state.battle && player.state.battle.city;
+    if (!city || typeof city !== "object") return 0;
+    const seen = new Set();
+    for (const list of [city.buildings, city.packed]) {
+      if (!Array.isArray(list)) continue;
+      for (const b of list) {
+        const hs = b && Array.isArray(b.heroes) ? b.heroes : [];
+        for (const h of hs) {
+          const hid = int(h && h.hero_id, 0);
+          if (hid > 0) seen.add(hid);
+        }
+      }
+    }
+    return seen.size > 0 ? seen.size : null;
+  }
   if (type === 80) {
     const desc = String((row && row.d2e3sc) || "");
     const m = desc.match(/(\d+)\s*级英雄/);
@@ -91,6 +245,16 @@ export function deriveMainTaskValue(player, config, row, core) {
     const need = Math.max(1, int(m[1], 1));
     const heroes = (core && core.heroes && Array.isArray(core.heroes.list)) ? core.heroes.list : [];
     return heroes.filter((h) => int(h && h.l2e3vel, 1) >= need).length;
+  }
+  if (type >= 2 && type <= 76) {
+    const desc = String((row && (row.d2e3sc || row.t2i3ps)) || "");
+    if (desc) {
+      const meta = parseBuildingTaskDesc(desc, archNameMap(config));
+      if (meta) {
+        const count = countCompletedBuildings(player, meta.archId, meta.needLv);
+        return count > 0 ? count : null;
+      }
+    }
   }
   return null;
 }
@@ -209,6 +373,42 @@ function guideEligible(ctx, row, currentTask) {
   return true;
 }
 
+function isGuideObsoleteByClaimedTask(row, core) {
+  const cond = row && row.c2o3nditions;
+  if (!cond || typeof cond !== "object" || Array.isArray(cond)) return false;
+  const claimed = core && core.tasks && core.tasks.guide && core.tasks.guide.claimed;
+  if (!claimed || typeof claimed !== "object") return false;
+  for (const key of ["main_task_no_fin", "main_task_doing", "main_task_no_reward", "main_task"]) {
+    const raw = cond[key];
+    if (raw === undefined || raw === null || raw === "") continue;
+    const tid = int(raw, 0);
+    if (tid > 0 && claimed[String(tid)]) return true;
+  }
+  return false;
+}
+
+function isObsoleteFinishRepairGuide(row, player, config) {
+  const cond = row && row.c2o3nditions;
+  if (!cond || typeof cond !== "object" || !cond.main_task_doing) return false;
+  const g2 = table(config, GUIDE_CFG)?.["2"];
+  if (!g2 || typeof g2 !== "object") return false;
+  const mainId = int(row.i2d, 0);
+  const step1 = Object.values(g2).find(
+    (s) => s && int(s.m2a3inId, 0) === mainId && int(s.s2t3ep, 0) === 1,
+  );
+  if (!step1) return false;
+  const linkId = int(step1.l2i3nk, 0);
+  const isRepairDonePrompt = (linkId >= 8800 && linkId <= 8899) || /完成修复|看看成果/.test(String(step1.t2e3xt || ""));
+  if (!isRepairDonePrompt) return false;
+  const m = String(step1.p2a3th || "").match(/staticfloor\/(\d+)$/);
+  if (!m) return false;
+  const uid = int(m[1], 0);
+  const city = player && player.state && player.state.battle && player.state.battle.city;
+  if (!city || !Array.isArray(city.buildings)) return false;
+  const b = city.buildings.find((x) => x && int(x.uid, 0) === uid);
+  return !!(b && int(b.state, 0) === 8 && int(b.level, 0) >= 1);
+}
+
 function nextGuide(ctx) {
   const r = ensureCore(ctx.player, ctx.config);
   if (!r) return null;
@@ -220,6 +420,10 @@ function nextGuide(ctx) {
   for (const row of guideRows(ctx.config)) {
     const id = int(row.i2d);
     if (completed[String(id)]) continue;
+    if (isGuideObsoleteByClaimedTask(row, core)) continue;
+    // 100095(113)/100115(107)/100175(117)/100235(101) 等「完成修复」引导指向废墟(state=3)，
+    // 若对应建筑已被 13303 自动结算为 state=8，跳过以免玩家点开完工界面被下一条 force 引导遮住关闭按钮。
+    if (isObsoleteFinishRepairGuide(row, ctx.player, ctx.config)) continue;
     if (guideEligible(evalCtx, row, currentTask)) return { id, row };
     // 按 g4u5ide_cfg 顺序推进：当前节点条件未满足/不支持时停止，不跳到后续节点。
     return null;

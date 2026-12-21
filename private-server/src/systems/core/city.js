@@ -13,6 +13,9 @@ import {
   opCatalog,
   opWarehouse,
   opHouseLimit,
+  ensureCityState,
+  tables,
+  globalBuildBonus,
 } from "./city-logic.js";
 import {
   opProductionRead,
@@ -41,10 +44,15 @@ export const CITY_HANDLERS = [
   },
   {
     id: 13304,
-    status: "partial",
+    status: "implemented",
     path: PATH,
-    note: "13304 建筑建造速率：返回 0（客户端 (1e4-rate)/1e4 = 1，正常速度）；加速 buff 未接入",
-    fn: () => ({ build_rate: 0 }),
+    note: "13304 建筑建造速率：根据已完工建筑 global_add_att 计算真实 build_rate（上限 9000）",
+    fn: (ctx) => {
+      const r = ensureCityState(ctx.player);
+      const now = ctx.serverNow || Math.floor(Date.now() / 1000);
+      const bonus = r && r.city ? globalBuildBonus(tables(ctx.config), r.city, now) : 0;
+      return { build_rate: Math.max(0, Math.min(9000, bonus)) };
+    },
   },
   {
     id: 13305,

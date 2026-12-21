@@ -31,6 +31,8 @@ import {
   nowSec,
   replyFor,
 } from "./hero-ext-common.js";
+import { recordProgressionEvent } from "../progression.js";
+import { playerInfo } from "../core/player.js";
 
 function jxRuneCfg(config, id) {
   return readConfig(config, "h4e5ro_jiangxing_cfg")?.["2"]?.[String(toInt(id, 0))] || null;
@@ -219,8 +221,7 @@ function calcAuraId(config, heroesMeta) {
   if (top >= 4) return 4;
   if (top >= 3 && second >= 3) return 3;
   if (top >= 2 && second >= 2 && third >= 2) return 1;
-  if (top >= 3 && second >= 2) return 3;
-  if (sorted.length >= 3 && top >= 2) return 2;
+  if (top >= 3) return 2;
   return 0;
 }
 
@@ -678,6 +679,13 @@ function handle12079(ctx) {
   if (gain.length) grantRewards(s.core, gain, ctx.config);
   s.ext.clueCodex.claimed[String(id)] = 1;
   savePlayerState(ctx);
+  if (gain.length && typeof ctx.send === "function") {
+    try {
+      const info = playerInfo(ctx);
+      if (info) ctx.send(11101, info);
+    } catch { /* ignore */ }
+  }
+  try { recordProgressionEvent(ctx, 109, 1); } catch { /* ignore */ }
   return replyFor(ctx, 12079, { c2o3de: 1, m2s3g: "领取成功", i2d: id });
 }
 
