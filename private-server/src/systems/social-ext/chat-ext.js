@@ -732,9 +732,9 @@ export function registerChatExt(dispatch, deps) {
     },
     {
       id: 11641,
-      status: "partial",
+      status: "implemented",
       path: PATH,
-      note: "单条公会点赞战报（通常为服务端推送，直查时返回最新一条）",
+      note: "单条公会点赞战报（11642 实时向公会在线成员推送 11641；直查返回最新一条）",
       fn: (ctx) => {
         const { db } = loadExtDb(ctx.store);
         const socialDb = readSocialDb(ctx.store);
@@ -748,7 +748,7 @@ export function registerChatExt(dispatch, deps) {
       id: 11642,
       status: "implemented",
       path: PATH,
-      note: "公会战绩点赞，防重复并发放点赞奖励（同步推送 11641）",
+      note: "公会战绩点赞，防重复并发放点赞奖励（通过 ctx.hub 向全公会实时推送 11641）",
       fn: (ctx) => {
         const onlyId = toNum(ctx.data?.only_id, 0);
         const rank = toNum(ctx.data?.rank, 0);
@@ -772,7 +772,16 @@ export function registerChatExt(dispatch, deps) {
         grantItems(ctx, reward.length > 0 ? reward : [{ id: 2, num: 1000 }]);
         savePlayer(ctx);
         saveExtDb(ctx.store, acc);
-        pushIfSchema(ctx, protocol, 11641, fillReply(protocol, 11641, formatLikeEntry(ctx.store, socialDb, entry)));
+        const likePayload = fillReply(protocol, 11641, formatLikeEntry(ctx.store, socialDb, entry));
+        const hub = ctx?.hub;
+        if (hub && typeof hub.sendToGuild === "function") {
+          try { hub.sendToGuild(guild.id, 11641, likePayload, { excludePlayerId: myId }); } catch {}
+        }
+        let selfSent = 0;
+        if (hub && typeof hub.sendToPlayer === "function") {
+          try { selfSent = Number(hub.sendToPlayer(myId, 11641, likePayload)) || 0; } catch {}
+        }
+        if (!selfSent) pushIfSchema(ctx, protocol, 11641, likePayload);
         return fillReply(protocol, 11642, { c2o3de: 1, m2s3g: "点赞成功" });
       },
     },

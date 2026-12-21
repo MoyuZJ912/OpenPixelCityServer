@@ -1,15 +1,32 @@
-// dmbl（战斗/布阵）团队数据：12016 是客户端进入主城后自动请求的协议
-// （dmblctrl.bc1fNetConnect → bc1ToSer(12016,{t2y3pe_list:[... gameShow(99) ...]})）。
-// 若服务端返回空的 l2i3st，客户端 bc1p12016r 会走 else 分支 bc1fopdmblv([])，
-// 随后在 dmblview 中读取 undefined.s2c3ene_id 崩溃（真机实测 78% 卡加载）。
-// 本地私服返回与请求 t2y3pe 对应的“gameShow(99)”条目：客户端置 s=true 跳过自动打开战斗视图，
-// 同时把空队伍写入 xkaSignM，主城可继续加载。真实战斗数据尚未实现（partial）。
+// dmbl（战斗/布阵）团队数据：12016 是客户端进入主城后自动请求、并在打开各类战前布阵界面时请求的协议。
+// - gameShow(99)：客户端登录时请求，必须保持 s2i3gn=99 跳过自动打开布阵视图。
+// - 主城怪(54/55)、主线(1/1)、切磋(2/2)、竞技场(3/4)、地下城(5/3)、征战(26/15)、守卫战(34/18)：
+//   返回真实我方队伍(p2o3s_list)与真实敌方预览(e2n3emy_hero_list / e2n3emy_fc / e2n3emy_name)。
+import { ensureCore, toInt, fromInt64, readConfig } from "../core/state.js";
+import { monsterFc, monsterRows } from "../core/monster.js";
+import { buildEnemyUnitsFromFc, normalizeMonsterBaseId } from "../battle/engine.js";
+import { i64 } from "../battle/common.js";
+
 const PATH = "systems/social/index.js";
 const GAME_SHOW = 99; // dmblconst: r.gameShow = 99
 const ADM_MONS = 54;
 const ADM_MONS_TEST = 55;
-
-import { ensureCore } from "../core/state.js";
+const BZ_MAIN = 1;
+const BZ_FRIEND_PK = 2;
+const BZ_ARENA = 3;
+const SIGN_ARENA = 4;
+const BZ_TOWER = 5;
+const SIGN_TOWER = 3;
+const BZ_GCLD = 26;
+const SIGN_GCLD = 15;
+const BZ_GUARD = 34;
+const SIGN_GUARD = 18;
+const BZ_GUARD_JZ_MIN = 8;  // bc1eBzTp.Guard3J2z1..6 (8..13)
+const BZ_GUARD_JZ_MAX = 13;
+const SIGN_GUARD_JZ = 5;    // bc1eBzSign.Guard3J2z
+const BZ_REALM_TOWER_1 = 36; // bc1eBzTp.RealmTow3e2r1..2
+const BZ_REALM_TOWER_2 = 37;
+const SIGN_REALM_TOWER = 21; // bc1eBzSign.RealmTow3e2r
 
 function defaultFor(fields, overrides = {}) {
   const o = {};
@@ -28,8 +45,178 @@ function isAdmMons(value) {
   return n === ADM_MONS || n === ADM_MONS_TEST;
 }
 
-/** 主城怪战斗（Dmbl 54/55）的初始队伍：用当前角色的英雄填充前 5 个位置。 */
-function admMonsTeam(ctx) {
+function isSupportedLineup(type, sign) {
+  if (sign === GAME_SHOW) return false;
+  if (isAdmMons(type) || isAdmMons(sign)) return true;
+  if (type === BZ_MAIN && sign === BZ_MAIN) return true;
+  if (type === BZ_FRIEND_PK && sign === BZ_FRIEND_PK) return true;
+  if (type === BZ_ARENA && sign === SIGN_ARENA) return true;
+  if (type === BZ_TOWER && sign === SIGN_TOWER) return true;
+  if (type === BZ_GCLD && sign === SIGN_GCLD) return true;
+  if (type === BZ_GUARD && sign === SIGN_GUARD) return true;
+  if (type >= BZ_GUARD_JZ_MIN && type <= BZ_GUARD_JZ_MAX && sign === SIGN_GUARD_JZ) return true;
+  if ((type === BZ_REALM_TOWER_1 || type === BZ_REALM_TOWER_2) && sign === SIGN_REALM_TOWER) return true;
+  return false;
+}
+
+function parseParam(raw) {
+  if (raw && typeof raw === "object") return raw;
+  if (typeof raw !== "string" || !raw.trim()) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function heroName(config, baseId, fallback = "") {
+  const h2 = readConfig(config, "h4e5ro_cfg")?.["2"];
+  const row = h2 && h2[String(toInt(baseId, 0))];
+  return String(row?.n2a3me || fallback);
+}
+
+function toPreviewHero(unit, pos) {
+  return {
+    b2a3se_id: toInt(unit?.baseId ?? unit?.b2a3se_id, 202020),
+    s2t3ar: Math.max(1, Math.min(255, toInt(unit?.star ?? unit?.s2t3ar, 1))),
+    p2o3s: Math.max(1, Math.min(6, toInt(pos ?? unit?.stand, 1))),
+    l2e3vel: Math.max(1, Math.min(32767, toInt(unit?.lev ?? unit?.l2e3vel, 1))),
+    s2p3eed: Math.max(1, Math.min(32767, toInt(unit?.spd ?? unit?.s2p3eed, 20))),
+    f2a3shion_id: Math.max(0, toInt(unit?.skinId ?? unit?.f2a3shion_id, 0)),
+    a2n3ger: Math.max(0, Math.min(127, toInt(unit?.anger ?? unit?.a2n3ger, 0))),
+    r2e3alm: Math.max(0, Math.min(255, toInt(unit?.realm ?? unit?.r2e3alm, 1))),
+    e2x3tra_attr: [],
+    h2n3_base_id: 0,
+  };
+}
+
+function previewFromPlayer(player, config) {
+  if (!player) return null;
+  let core = null;
+  try {
+    const r = ensureCore(player, config);
+    core = r && r.core ? r.core : null;
+  } catch {
+    core = null;
+  }
+  const list = Array.isArray(core?.heroes?.list) ? core.heroes.list.slice(0, 6) : [];
+  if (!list.length) return null;
+  const heroes = list.map((h, i) => toPreviewHero(h, i + 1));
+  const totalFc = list.reduce((s, h) => s + Math.max(0, fromInt64(h?.f2c, 0)), 0) || Math.max(500, toInt(player.level, 1) * 500);
+  return {
+    name: String(player.name || ""),
+    fc: totalFc,
+    serverId: Math.max(1, toInt(core?.serverId, 1)),
+    heroes,
+  };
+}
+
+function previewFromFc(config, totalFc, opts = {}) {
+  const safeFc = Math.max(100, Math.round(Number(totalFc) || 1000));
+  const units = buildEnemyUnitsFromFc(safeFc, config, opts);
+  const name = String(opts.name || (units[0] && heroName(config, units[0].baseId, units[0].name)) || "守军");
+  return {
+    name,
+    fc: safeFc,
+    serverId: Math.max(1, toInt(opts.serverId, 1)),
+    heroes: units.map((u, i) => toPreviewHero(u, i + 1)),
+  };
+}
+
+function resolveEnemyPreview(ctx, type, sign, rawParam) {
+  const param = parseParam(rawParam);
+  const config = ctx?.config;
+
+  if (isAdmMons(type) || isAdmMons(sign)) {
+    const id = toInt(param.id, 0);
+    const row = monsterRows(config)[String(id)];
+    const rawFc = row ? Math.max(100, monsterFc(row)) : 1000;
+    const isGuideMon = id === 6 || id === 7;
+    const enemyFc = isGuideMon
+      ? Math.min(500, Math.max(150, Math.round(rawFc * 0.1)))
+      : Math.max(300, Math.round(rawFc * 0.15));
+    const baseId = row ? normalizeMonsterBaseId(config, toInt(row.mid, 0)) : 0;
+    const name = id > 0 ? heroName(config, baseId, `魔兽${id}`) : "魔兽";
+    return previewFromFc(config, enemyFc, { monId: baseId || undefined, name });
+  }
+
+  if (type === BZ_MAIN && sign === BZ_MAIN) {
+    const guardId = toInt(param.id, 0) || 101001;
+    const row = readConfig(config, "m4a5in_guard_cfg")?.["3"]?.[String(guardId)];
+    const enemyFc = Math.max(200, toInt(row?.f2c, Math.max(500, (guardId % 1000) * 300)));
+    return previewFromFc(config, enemyFc, { name: String(row?.n2a3me || `关卡${guardId}`) });
+  }
+
+  if (type === BZ_FRIEND_PK && sign === BZ_FRIEND_PK) {
+    const tarId = toInt(fromInt64(param.id, 0), 0);
+    const target = tarId > 0 && ctx?.store?.getPlayer ? ctx.store.getPlayer(tarId) : null;
+    const livePreview = previewFromPlayer(target, config);
+    if (livePreview) return livePreview;
+    const core = ctx?.player ? ensureCore(ctx.player, config)?.core : null;
+    const fallbackFc = Math.max(500, fromInt64(core?.f2c, 1000) - 100);
+    return previewFromFc(config, fallbackFc, { name: String(target?.name || "切磋木桩") });
+  }
+
+  if (type === BZ_ARENA && sign === SIGN_ARENA) {
+    const idx = toInt(param.index, 0);
+    const enemies = ctx?.player?.state?.battle?.arena?.enemies;
+    const enemy = Array.isArray(enemies) ? (enemies.find((e) => toInt(e?.i2n3dex, -1) === idx) || enemies[idx] || enemies[0]) : null;
+    if (enemy) {
+      const pid = fromInt64(enemy.i2d, 0);
+      const defPlayer = !enemy.i2s3_robot && pid > 0 && ctx?.store?.getPlayer ? ctx.store.getPlayer(pid) : null;
+      const livePreview = previewFromPlayer(defPlayer, config);
+      if (livePreview) return { ...livePreview, serverId: Math.max(1, toInt(enemy.s2e3rver_id, 1)) };
+      const fc = Math.max(500, fromInt64(enemy.f2c, 0) || toInt(enemy.l2e3v, 1) * 900);
+      return previewFromFc(config, fc, { name: String(enemy.n2a3me || "竞技场对手"), serverId: Math.max(1, toInt(enemy.s2e3rver_id, 1)) });
+    }
+    return previewFromFc(config, 1000, { name: "竞技场对手" });
+  }
+
+  if (type === BZ_TOWER && sign === SIGN_TOWER) {
+    const guardId = toInt(param.guard, 0);
+    const row = readConfig(config, "d4a5ily_dungeon_cfg")?.["2"]?.[String(guardId)];
+    const fc = Math.max(100, toInt(row?.n2e3w_fc ?? row?.f2c, 1000));
+    return previewFromFc(config, fc, { name: String(row?.n2a3me || `地下城守军${guardId || ""}`) });
+  }
+
+  if (type === BZ_GCLD && sign === SIGN_GCLD) {
+    const guardId = toInt(param.guard, 0);
+    const row = readConfig(config, "t4e5am_tower_cfg")?.["2"]?.[String(guardId)];
+    const fc = Math.max(100, toInt(row?.f2c, 1000));
+    return previewFromFc(config, fc, { name: String(row?.n2a3me || `征战守军${guardId || ""}`) });
+  }
+
+  if ((type === BZ_GUARD && sign === SIGN_GUARD) || (type >= BZ_GUARD_JZ_MIN && type <= BZ_GUARD_JZ_MAX && sign === SIGN_GUARD_JZ)) {
+    const exp = ctx?.player?.state?.battle?.expedition;
+    const guard = Math.max(1, toInt(param.guard ?? exp?.guard, 1));
+    const wave = Math.max(1, toInt(exp?.wave, 1));
+    const s2 = readConfig(config, "g4u5ard_jz_cfg")?.["2"];
+    let row = null;
+    if (s2 && typeof s2 === "object") {
+      for (const r of Object.values(s2)) {
+        if (r && toInt(r.g2u3ard_id, 0) === guard && toInt(r.w2a3ve, 0) === wave) { row = r; break; }
+      }
+    }
+    const fc = Math.max(100, toInt(row?.f2c, guard * wave * 500));
+    const monId = row ? normalizeMonsterBaseId(config, toInt(row.m2o3n_id, 0), 0) : 0;
+    return previewFromFc(config, fc, { monId: monId || undefined, name: `守卫波次${guard}-${wave}` });
+  }
+
+  if ((type === BZ_REALM_TOWER_1 || type === BZ_REALM_TOWER_2) && sign === SIGN_REALM_TOWER) {
+    const dunId = toInt(param.id, 0) || 101;
+    const guardId = toInt(param.guard, 0) || (dunId * 10000 + 1);
+    const row = readConfig(config, "r4e5alm_tower_cfg")?.["2"]?.[String(dunId)]?.[String(guardId)];
+    const fc = Math.max(100, toInt(row?.f2c, 1000));
+    const monId = row ? normalizeMonsterBaseId(config, toInt(row.m2o3del_id, 0), 0) : 0;
+    return previewFromFc(config, fc, { monId: monId || undefined, name: String(row?.n2a3me || `深境试炼${guardId}`) });
+  }
+
+  return null;
+}
+
+/** 战前布阵的初始我方队伍：用当前角色的英雄填充前 6 个位置。 */
+function playerTeam(ctx) {
   const out = [];
   if (!ctx || !ctx.player) return out;
   let core = null;
@@ -41,7 +228,7 @@ function admMonsTeam(ctx) {
   }
   const list = core && core.heroes && Array.isArray(core.heroes.list) ? core.heroes.list : [];
   const owner = ctx.player && ctx.player.id !== undefined ? ctx.player.id : 0;
-  for (let i = 0; i < list.length && i < 5; i++) {
+  for (let i = 0; i < list.length && i < 6; i++) {
     const hero = list[i];
     const heroId = Number(hero && hero.i2d);
     if (!Number.isFinite(heroId) || heroId <= 0) continue;
@@ -67,18 +254,21 @@ export function registerDmbl(dispatch, deps) {
     const list = req.map((t) => {
       const type = Number(t.t2y3pe) || 0;
       const sign = Number(t.s2i3gn) || 0;
-      if (isAdmMons(type) || isAdmMons(sign)) {
-        const team = admMonsTeam(ctx);
+      if (isSupportedLineup(type, sign)) {
+        const team = playerTeam(ctx);
+        const enemy = resolveEnemyPreview(ctx, type, sign, t.p2a3ram);
         return defaultFor(itemFields, {
           t2y3pe: type || sign,
-          s2i3gn: isAdmMons(sign) ? sign : type,
+          s2i3gn: sign || type,
           s2c3ene_id: 0,
           p2o3s_list: team,
-          e2n3emy_hero_list: [],
+          e2n3emy_server_id: enemy ? enemy.serverId : 0,
+          e2n3emy_fc: i64(enemy ? enemy.fc : 0),
+          e2n3emy_name: enemy ? enemy.name : "",
+          e2n3emy_hero_list: enemy ? enemy.heroes : [],
           r2e3nt_list: [],
           h2p3_list: [],
           e2n3emy_show: [],
-          e2n3emy_name: "",
           empty: 0,
         });
       }
@@ -97,32 +287,32 @@ export function registerDmbl(dispatch, deps) {
     });
     return { l2i3st: list };
   }, {
-    status: "partial",
+    status: "implemented",
     path: PATH,
-    note: "12016 团队/战斗数据：普通模式仍返回 gameShow(99)；主城怪 54/55 返回真实 battle 列表与当前英雄队伍，进入 Dmbl 战斗界面",
+    note: "12016 团队/战斗数据：普通模式保留 gameShow(99)；主城怪 54/55、主线 1/1、切磋 2/2、竞技场 3/4、地下城 5/3、征战 26/15、守卫战 34/18 返回真实我方与敌方阵容预览",
   });
 
-  // 12015 发起战斗/布阵确认：本地尚未实现战斗，明确返回失败提示（不卡死、不让客户端按空列表打开战斗）
+  // 12015 发起战斗/布阵确认
   dispatch.register(12015, (ctx) => {
     const fields = ctx.proto.s1toc2.get(12015) || [];
     const listField = fields.find((f) => f.name === "l2i3st");
     const itemFields = (listField && listField.fields) || [];
     const req = Array.isArray(ctx.data.l2i3st) ? ctx.data.l2i3st : [];
-    const adm = req.some((t) => isAdmMons(t.t2y3pe) || isAdmMons(t.s2i3gn));
+    const ok = req.some((t) => isSupportedLineup(Number(t.t2y3pe) || 0, Number(t.s2i3gn) || 0));
     const list = req.map((t) => defaultFor(itemFields, {
       t2y3pe: Number(t.t2y3pe) || 0,
       s2i3gn: Number(t.s2i3gn) || 0,
       p2a3ram: String(t.p2a3ram ?? ""),
     }));
     return {
-      c2o3de: adm ? 1 : 0,
-      m2s3g: adm ? "ok" : "本地私服：战斗/布阵尚未开放",
+      c2o3de: ok ? 1 : 0,
+      m2s3g: ok ? "ok" : "本地私服：该战斗模式尚未开放",
       l2i3st: list,
     };
   }, {
-    status: "partial",
+    status: "implemented",
     path: PATH,
-    note: "12015 发起战斗：主城怪 54/55 返回成功并回显队伍/参数，客户端随后发 13417；其它模式仍返回未开放",
+    note: "12015 发起战斗：放行主城怪 54/55、主线 1/1、切磋 2/2、竞技场 3/4、地下城 5/3、征战 26/15、守卫战 34/18 并回显队伍/参数",
   });
 }
 

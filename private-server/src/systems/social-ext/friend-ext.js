@@ -24,6 +24,7 @@ import {
   resolvePlayerSnapshot,
   pushIfSchema,
 } from "./shared.js";
+import { GM_BOT_ID, GM_BOT_NAME, isGmBot, buildGmBotInfo } from "../gm/index.js";
 
 const PATH = "systems/social-ext/friend-ext.js";
 
@@ -120,7 +121,50 @@ function findTeamOfPlayer(extDb, player) {
   return null;
 }
 
-function formatMem(store, socialDb, m) {
+function hubIsOnline(hub, playerId, fallback = 0) {
+  if (hub && typeof hub.isOnline === "function") {
+    try { return hub.isOnline(playerId) ? 1 : 0; } catch { return 0; }
+  }
+  return fallback ? 1 : 0;
+}
+
+function hubSendPlayer(hub, playerId, id, payload) {
+  try {
+    if (!hub || typeof hub.sendToPlayer !== "function") return 0;
+    return Number(hub.sendToPlayer(playerId, id, payload)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function hubSendPlayers(hub, playerIds, id, payload, opts) {
+  try {
+    if (!hub || typeof hub.sendToPlayers !== "function") return 0;
+    return Number(hub.sendToPlayers(playerIds, id, payload, opts)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function teamMemberIds(team) {
+  if (!team || !Array.isArray(team.mems)) return [];
+  return team.mems.map((m) => toNum(m?.id, 0)).filter((id) => id > 0);
+}
+
+function pushTeam(ctx, protocol, playerIds, id, payload, { includeSelfFallback = false } = {}) {
+  const hub = ctx?.hub;
+  const myId = toNum(ctx?.player?.id, 0);
+  if (includeSelfFallback) {
+    hubSendPlayers(hub, playerIds, id, payload, { excludePlayerId: myId });
+    if (!hubSendPlayer(hub, myId, id, payload)) {
+      pushIfSchema(ctx, protocol, id, payload);
+    }
+    return;
+  }
+  hubSendPlayers(hub, playerIds, id, payload);
+}
+
+function formatMem(store, socialDb, m, hub) {
   if (!m || typeof m !== "object") {
     return {
       i2d: 0, l2e3vel: 1, s2h3ow: [], n2a3me: "", s2c3ore: 0, join_tick: 0, f2c: 1000,
@@ -129,6 +173,7 @@ function formatMem(store, socialDb, m) {
   }
   const mid = toNum(m.id, 0);
   const snap = resolvePlayerSnapshot(store, socialDb, mid);
+  const online = snap ? hubIsOnline(hub, mid, snap.online) : 0;
   return {
     i2d: mid,
     l2e3vel: snap ? snap.level : clampInt(m.level, 1, 65535),
@@ -137,36 +182,45 @@ function formatMem(store, socialDb, m) {
     s2c3ore: Math.max(0, toNum(m.score, 0)),
     join_tick: Math.max(0, toNum(m.joinTick, 0)),
     f2c: snap ? snap.fc : Math.max(1000, toNum(m.fc, 1000)),
-    logout_tick: snap ? (snap.online ? 0 : snap.lastLogoutSec) : 0,
+    logout_tick: snap ? (online ? 0 : snap.lastLogoutSec) : 0,
     week_score: Math.max(0, toNum(m.weekScore, 0)),
     day_score: Math.max(0, toNum(m.dayScore, 0)),
     server_uid: 1,
   };
 }
 
-function formatCandidate(store, socialDb, playerId) {
+function formatCandidate(store, socialDb, playerId, hub) {
   const snap = resolvePlayerSnapshot(store, socialDb, playerId);
   if (!snap) return null;
+  const online = hubIsOnline(hub, snap.id, snap.online);
   return {
     i2d: snap.id,
     l2e3vel: snap.level,
     s2h3ow: [],
     n2a3me: snap.name,
     f2c: snap.fc,
-    logout_tick: snap.online ? 0 : snap.lastLogoutSec,
+    logout_tick: online ? 0 : snap.lastLogoutSec,
     server_uid: 1,
     o2f3ficer_id: 1,
   };
 }
 
-function formatTeamBrief(store, socialDb, team) {
+function formatTeamBrief(store, socialDb, team, hub) {
   return {
     i2d: team.id,
     s2c3ore: Math.max(0, toNum(team.score, 0)),
     n2a3me: String(team.name || ""),
-    mems: (team.mems || []).map((m) => formatMem(store, socialDb, m)),
+    mems: (team.mems || []).map((m) => formatMem(store, socialDb, m, hub)),
     l2e3ader_id: toNum(team.leaderId, 0),
   };
+}
+
+function formatInvitesFor(store, extDb, socialDb, playerId, hub) {
+  const list = extDb.swornInvites[String(toNum(playerId, 0))] || [];
+  return list
+    .map((tid) => extDb.swornTeams[String(tid)])
+    .filter((t) => t && Array.isArray(t.mems))
+    .map((t) => formatTeamBrief(store, socialDb, t, hub));
 }
 
 function clearPlayerPending(extDb, playerId) {
@@ -252,7 +306,7 @@ export function registerFriendExt(dispatch, deps) {
           s2c3ore: Math.max(0, toNum(team.score, 0)),
           n2a3me: team.name,
           t2a3sks: tasks,
-          mems: team.mems.map((m) => formatMem(ctx.store, socialDb, m)),
+          mems: team.mems.map((m) => formatMem(ctx.store, socialDb, m, ctx.hub)),
           l2e3ader_id: team.leaderId,
           treasure_score: Math.max(0, toNum(team.treasureScore, 0)),
         });
@@ -292,13 +346,14 @@ export function registerFriendExt(dispatch, deps) {
         sb.weekScore += contrib;
         savePlayer(ctx);
         saveExtDb(ctx.store, acc);
-        pushIfSchema(ctx, protocol, 13122, fillReply(protocol, 13122, {
+        const contribPush = fillReply(protocol, 13122, {
           team_score: team.score,
           s2c3ore: m.score,
           mem_id: toNum(ctx.player.id, 0),
           week_score: m.weekScore,
           day_score: m.dayScore,
-        }));
+        });
+        pushTeam(ctx, protocol, teamMemberIds(team), 13122, contribPush, { includeSelfFallback: true });
         return fillReply(protocol, 13101, {
           c2o3de: 1,
           m2s3g: "ok",
@@ -416,6 +471,11 @@ export function registerFriendExt(dispatch, deps) {
         if (!Array.isArray(team.applys)) team.applys = [];
         if (!team.applys.includes(myId)) team.applys.push(myId);
         saveExtDb(ctx.store, acc);
+        const socialDb = readSocialDb(ctx.store);
+        const applys = team.applys
+          .map((pid) => formatCandidate(ctx.store, socialDb, pid, ctx.hub))
+          .filter(Boolean);
+        hubSendPlayer(ctx.hub, team.leaderId, 13124, fillReply(protocol, 13124, { applys }));
         return fillReply(protocol, 13105, { c2o3de: 1, m2s3g: "ok", team_id: teamId });
       },
     },
@@ -429,21 +489,30 @@ export function registerFriendExt(dispatch, deps) {
         const team = findTeamOfPlayer(db, ctx.player);
         if (!team) return fillReply(protocol, 13106, { c2o3de: 0, m2s3g: "尚未加入结义小队" });
         const myId = toNum(ctx.player.id, 0);
+        const socialDb = readSocialDb(ctx.store);
         team.mems = (Array.isArray(team.mems) ? team.mems : []).filter((m) => m && toNum(m.id, 0) !== myId);
-        if (team.mems.length === 0) {
+        const stillExists = team.mems.length > 0;
+        if (!stillExists) {
           delete db.swornTeams[String(team.id)];
         } else if (toNum(team.leaderId, 0) === myId) {
-          const socialDb = readSocialDb(ctx.store);
           const nextLeader = team.mems.find((m) => resolvePlayerSnapshot(ctx.store, socialDb, m.id)) || team.mems[0];
           team.leaderId = toNum(nextLeader.id, 0);
         }
         getSwornBucket(ctx.player).teamId = 0;
         savePlayer(ctx);
         saveExtDb(ctx.store, acc);
-        pushIfSchema(ctx, protocol, 13110, fillReply(protocol, 13110, {
+        const remainingIds = teamMemberIds(team);
+        const leavePush = fillReply(protocol, 13110, {
           del_id: myId,
-          s2c3ore: db.swornTeams[String(team.id)] ? toNum(team.score, 0) : 0,
-        }));
+          s2c3ore: stillExists ? toNum(team.score, 0) : 0,
+        });
+        pushTeam(ctx, protocol, [myId, ...remainingIds], 13110, leavePush, { includeSelfFallback: true });
+        if (stillExists) {
+          const memsPush = fillReply(protocol, 13111, {
+            mems: team.mems.map((m) => formatMem(ctx.store, socialDb, m, ctx.hub)),
+          });
+          hubSendPlayers(ctx.hub, remainingIds, 13111, memsPush);
+        }
         return fillReply(protocol, 13106, { c2o3de: 1, m2s3g: "ok" });
       },
     },
@@ -480,6 +549,10 @@ export function registerFriendExt(dispatch, deps) {
         }
         team.leaderId = targetId;
         saveExtDb(ctx.store, acc);
+        const socialDb = readSocialDb(ctx.store);
+        hubSendPlayers(ctx.hub, teamMemberIds(team), 13111, fillReply(protocol, 13111, {
+          mems: team.mems.map((m) => formatMem(ctx.store, socialDb, m, ctx.hub)),
+        }));
         return fillReply(protocol, 13108, { c2o3de: 1, m2s3g: "ok", l2e3ader_id: targetId });
       },
     },
@@ -505,14 +578,24 @@ export function registerFriendExt(dispatch, deps) {
           ctx.store.savePlayer(kicked);
         }
         saveExtDb(ctx.store, acc);
+        const socialDb = readSocialDb(ctx.store);
+        const remainingIds = teamMemberIds(team);
+        hubSendPlayers(ctx.hub, [...remainingIds, kickId], 13110, fillReply(protocol, 13110, {
+          del_id: kickId,
+          s2c3ore: toNum(team.score, 0),
+        }));
+        hubSendPlayers(ctx.hub, remainingIds, 13111, fillReply(protocol, 13111, {
+          mems: team.mems.map((m) => formatMem(ctx.store, socialDb, m, ctx.hub)),
+        }));
+        hubSendPlayer(ctx.hub, kickId, 13111, fillReply(protocol, 13111, { mems: [] }));
         return fillReply(protocol, 13109, { c2o3de: 1, m2s3g: "ok" });
       },
     },
     {
       id: 13110,
-      status: "partial",
+      status: "implemented",
       path: PATH,
-      note: "结义成员变更/总分通知（通常为推送，直查返回当前小队积分）",
+      note: "结义成员变更/总分通知（退队/踢人/解散实时推送至队友；直查返回当前小队积分）",
       fn: (ctx) => {
         const { db } = loadExtDb(ctx.store);
         const team = findTeamOfPlayer(db, ctx.player);
@@ -521,15 +604,15 @@ export function registerFriendExt(dispatch, deps) {
     },
     {
       id: 13111,
-      status: "partial",
+      status: "implemented",
       path: PATH,
-      note: "结义成员同步（通常为推送，直查返回成员列表）",
+      note: "结义成员同步（入队/退队/踢人/转让/解散实时推送至队友；直查返回成员列表）",
       fn: (ctx) => {
         const { db } = loadExtDb(ctx.store);
         const socialDb = readSocialDb(ctx.store);
         const team = findTeamOfPlayer(db, ctx.player);
         return fillReply(protocol, 13111, {
-          mems: team ? team.mems.map((m) => formatMem(ctx.store, socialDb, m)) : [],
+          mems: team ? team.mems.map((m) => formatMem(ctx.store, socialDb, m, ctx.hub)) : [],
         });
       },
     },
@@ -544,7 +627,7 @@ export function registerFriendExt(dispatch, deps) {
         const team = findTeamOfPlayer(db, ctx.player);
         if (!team) return fillReply(protocol, 13112, { c2o3de: 0, m2s3g: "尚未加入结义小队", applys: [] });
         const applys = (team.applys || [])
-          .map((pid) => formatCandidate(ctx.store, socialDb, pid))
+          .map((pid) => formatCandidate(ctx.store, socialDb, pid, ctx.hub))
           .filter(Boolean);
         return fillReply(protocol, 13112, { c2o3de: 1, m2s3g: "ok", applys });
       },
@@ -597,6 +680,16 @@ export function registerFriendExt(dispatch, deps) {
           handled.push({ p2l3ayer_id: pid });
         }
         saveExtDb(ctx.store, acc);
+        const socialDb = readSocialDb(ctx.store);
+        const remainingApplys = (team.applys || [])
+          .map((pid) => formatCandidate(ctx.store, socialDb, pid, ctx.hub))
+          .filter(Boolean);
+        hubSendPlayer(ctx.hub, team.leaderId, 13124, fillReply(protocol, 13124, { applys: remainingApplys }));
+        if (type === 1 && handled.length > 0) {
+          hubSendPlayers(ctx.hub, teamMemberIds(team), 13111, fillReply(protocol, 13111, {
+            mems: team.mems.map((m) => formatMem(ctx.store, socialDb, m, ctx.hub)),
+          }));
+        }
         return fillReply(protocol, 13113, {
           c2o3de: 1,
           m2s3g: "ok",
@@ -628,7 +721,7 @@ export function registerFriendExt(dispatch, deps) {
         const { db } = loadExtDb(ctx.store);
         const socialDb = readSocialDb(ctx.store);
         const ids = candidatePlayerIds(db, socialDb, ctx.player).slice(0, 30);
-        const invites = ids.map((id) => formatCandidate(ctx.store, socialDb, id)).filter(Boolean);
+        const invites = ids.map((id) => formatCandidate(ctx.store, socialDb, id, ctx.hub)).filter(Boolean);
         return fillReply(protocol, 13115, { c2o3de: 1, m2s3g: "ok", invites });
       },
     },
@@ -641,7 +734,7 @@ export function registerFriendExt(dispatch, deps) {
         const { db } = loadExtDb(ctx.store);
         const socialDb = readSocialDb(ctx.store);
         const ids = candidatePlayerIds(db, socialDb, ctx.player).slice(0, 30);
-        const mems = ids.map((id) => formatCandidate(ctx.store, socialDb, id)).filter(Boolean);
+        const mems = ids.map((id) => formatCandidate(ctx.store, socialDb, id, ctx.hub)).filter(Boolean);
         return fillReply(protocol, 13116, { c2o3de: 1, m2s3g: "ok", mems });
       },
     },
@@ -673,6 +766,12 @@ export function registerFriendExt(dispatch, deps) {
           invited.push({ p2l3ayer_id: pid });
         }
         saveExtDb(ctx.store, acc);
+        for (const item of invited) {
+          const pid = toNum(item.p2l3ayer_id, 0);
+          hubSendPlayer(ctx.hub, pid, 13125, fillReply(protocol, 13125, {
+            invites: formatInvitesFor(ctx.store, db, socialDb, pid, ctx.hub),
+          }));
+        }
         return fillReply(protocol, 13117, { c2o3de: 1, m2s3g: "ok", player_ids: invited });
       },
     },
@@ -684,11 +783,7 @@ export function registerFriendExt(dispatch, deps) {
       fn: (ctx) => {
         const { db } = loadExtDb(ctx.store);
         const socialDb = readSocialDb(ctx.store);
-        const list = db.swornInvites[String(toNum(ctx.player.id, 0))] || [];
-        const invites = list
-          .map((tid) => db.swornTeams[String(tid)])
-          .filter((t) => t && Array.isArray(t.mems))
-          .map((t) => formatTeamBrief(ctx.store, socialDb, t));
+        const invites = formatInvitesFor(ctx.store, db, socialDb, ctx.player.id, ctx.hub);
         return fillReply(protocol, 13118, { c2o3de: 1, m2s3g: "ok", invites });
       },
     },
@@ -726,6 +821,11 @@ export function registerFriendExt(dispatch, deps) {
         sb.teamId = teamId;
         savePlayer(ctx);
         saveExtDb(ctx.store, acc);
+        const socialDb = readSocialDb(ctx.store);
+        hubSendPlayers(ctx.hub, teamMemberIds(team), 13111, fillReply(protocol, 13111, {
+          mems: team.mems.map((m) => formatMem(ctx.store, socialDb, m, ctx.hub)),
+        }));
+        hubSendPlayer(ctx.hub, myId, 13125, fillReply(protocol, 13125, { invites: [] }));
         return fillReply(protocol, 13119, { c2o3de: 1, m2s3g: "ok" });
       },
     },
@@ -736,7 +836,8 @@ export function registerFriendExt(dispatch, deps) {
       note: "拒绝结义邀请",
       fn: (ctx) => {
         const { acc, db } = loadExtDb(ctx.store);
-        const myKey = String(toNum(ctx.player.id, 0));
+        const myId = toNum(ctx.player.id, 0);
+        const myKey = String(myId);
         const rejectIds = new Set(
           (Array.isArray(ctx.data?.team_ids) ? ctx.data.team_ids : [])
             .map((x) => toNum(x?.team_id, 0))
@@ -746,6 +847,10 @@ export function registerFriendExt(dispatch, deps) {
           db.swornInvites[myKey] = db.swornInvites[myKey].filter((tid) => !rejectIds.has(toNum(tid, 0)));
         }
         saveExtDb(ctx.store, acc);
+        const socialDb = readSocialDb(ctx.store);
+        hubSendPlayer(ctx.hub, myId, 13125, fillReply(protocol, 13125, {
+          invites: formatInvitesFor(ctx.store, db, socialDb, myId, ctx.hub),
+        }));
         return fillReply(protocol, 13120, { c2o3de: 1, m2s3g: "ok" });
       },
     },
@@ -782,9 +887,9 @@ export function registerFriendExt(dispatch, deps) {
     },
     {
       id: 13122,
-      status: "partial",
+      status: "implemented",
       path: PATH,
-      note: "结义成员贡献同步（通常为推送，直查返回当前玩家贡献）",
+      note: "结义成员贡献同步（13101 实时推送至全队；直查返回当前玩家贡献）",
       fn: (ctx) => {
         const { db } = loadExtDb(ctx.store);
         const team = findTeamOfPlayer(db, ctx.player);
@@ -808,9 +913,11 @@ export function registerFriendExt(dispatch, deps) {
         const { acc, db } = loadExtDb(ctx.store);
         const team = findTeamOfPlayer(db, ctx.player);
         if (!team) return fillReply(protocol, 13123, { c2o3de: 0, m2s3g: "尚未加入结义小队" });
-        if (toNum(team.leaderId, 0) !== toNum(ctx.player.id, 0)) {
+        const myId = toNum(ctx.player.id, 0);
+        if (toNum(team.leaderId, 0) !== myId) {
           return fillReply(protocol, 13123, { c2o3de: 0, m2s3g: "只有队长可以解散" });
         }
+        const allMemIds = teamMemberIds(team);
         for (const m of team.mems) {
           const p = ctx.store.getPlayer(toNum(m.id, 0));
           if (p) {
@@ -818,53 +925,60 @@ export function registerFriendExt(dispatch, deps) {
             ctx.store.savePlayer(p);
           }
         }
+        const affectedInvitees = [];
         for (const [k, arr] of Object.entries(db.swornInvites)) {
-          if (Array.isArray(arr)) {
+          if (Array.isArray(arr) && arr.some((tid) => toNum(tid, 0) === team.id)) {
             db.swornInvites[k] = arr.filter((tid) => toNum(tid, 0) !== team.id);
+            affectedInvitees.push(toNum(k, 0));
           }
         }
         delete db.swornTeams[String(team.id)];
         saveExtDb(ctx.store, acc);
+        const socialDb = readSocialDb(ctx.store);
+        hubSendPlayers(ctx.hub, allMemIds, 13110, fillReply(protocol, 13110, { del_id: myId, s2c3ore: 0 }));
+        hubSendPlayers(ctx.hub, allMemIds, 13111, fillReply(protocol, 13111, { mems: [] }));
+        for (const pid of affectedInvitees) {
+          if (!pid) continue;
+          hubSendPlayer(ctx.hub, pid, 13125, fillReply(protocol, 13125, {
+            invites: formatInvitesFor(ctx.store, db, socialDb, pid, ctx.hub),
+          }));
+        }
         return fillReply(protocol, 13123, { c2o3de: 1, m2s3g: "ok" });
       },
     },
     {
       id: 13124,
-      status: "partial",
+      status: "implemented",
       path: PATH,
-      note: "结义入队申请红点查询（通常为推送，直查返回待审批列表）",
+      note: "结义入队申请红点通知（13105/13113 实时推送队长；直查返回待审批列表）",
       fn: (ctx) => {
         const { db } = loadExtDb(ctx.store);
         const socialDb = readSocialDb(ctx.store);
         const team = findTeamOfPlayer(db, ctx.player);
         const isLeader = team && toNum(team.leaderId, 0) === toNum(ctx.player.id, 0);
         const applys = isLeader
-          ? (team.applys || []).map((pid) => formatCandidate(ctx.store, socialDb, pid)).filter(Boolean)
+          ? (team.applys || []).map((pid) => formatCandidate(ctx.store, socialDb, pid, ctx.hub)).filter(Boolean)
           : [];
         return fillReply(protocol, 13124, { applys });
       },
     },
     {
       id: 13125,
-      status: "partial",
+      status: "implemented",
       path: PATH,
-      note: "结义邀请红点查询（通常为推送，直查返回收到的邀请）",
+      note: "结义邀请红点通知（13117/13119/13120/13123 实时推送目标；直查返回收到的邀请）",
       fn: (ctx) => {
         const { db } = loadExtDb(ctx.store);
         const socialDb = readSocialDb(ctx.store);
-        const list = db.swornInvites[String(toNum(ctx.player.id, 0))] || [];
-        const invites = list
-          .map((tid) => db.swornTeams[String(tid)])
-          .filter((t) => t && Array.isArray(t.mems))
-          .map((t) => formatTeamBrief(ctx.store, socialDb, t));
+        const invites = formatInvitesFor(ctx.store, db, socialDb, ctx.player.id, ctx.hub);
         return fillReply(protocol, 13125, { invites });
       },
     },
     {
       id: 15001,
-      status: "partial",
+      status: "implemented",
       path: PATH,
-      note: "好友/黑名单增量同步（通常为推送，直查返回当前好友与黑名单快照及今日体力状态）",
+      note: "好友/黑名单增量同步（social 15006/15007/15008/15009 实时推送；直查返回当前快照与实时在线状态）",
       fn: (ctx) => {
         const socialDb = readSocialDb(ctx.store);
         const ps = ctx.player?.state?.social || {};
@@ -876,8 +990,28 @@ export function registerFriendExt(dispatch, deps) {
         const received = gifts.received && typeof gifts.received === "object" ? gifts.received : {};
         const friends = Array.isArray(ps.friends) ? ps.friends : [];
         const blocked = Array.isArray(ps.blocked) ? ps.blocked : [];
-        const list = [];
+        const bot = buildGmBotInfo(nowSec(ctx), ctx.config) || {};
+        const list = [
+          {
+            p2l3ayer_id: GM_BOT_ID,
+            n2a3me: String(bot.n2a3me || GM_BOT_NAME),
+            g2u3ild_name: String(bot.g2u3ild_name || "系统"),
+            p2l3atform: String(bot.p2l3atform || "local"),
+            z2o3ne_id: Math.max(0, toNum(bot.z2o3ne_id, 1)),
+            t2y3pe: 0,
+            s2e3x: clampInt(bot.s2e3x, 0, 255),
+            l2e3vel: clampInt(bot.l2e3vel, 1, 65535),
+            t2o3tal_fc: Math.max(0, toNum(bot.t2o3tal_fc, 0)),
+            i2s3_online: 1,
+            l2a3st_login_sec: Math.max(0, toNum(bot.l2a3st_login_sec, nowSec(ctx))),
+            s2h3ow: Array.isArray(bot.s2h3ow) ? bot.s2h3ow : [],
+            o2f3ficer: Math.max(1, clampInt(bot.o2f3ficer, 1, 127)),
+            v2i3gour_give_status: 0,
+            v2i3gour_gain_status: 0,
+          },
+        ];
         for (const fid of friends) {
+          if (isGmBot(fid)) continue;
           const snap = resolvePlayerSnapshot(ctx.store, socialDb, fid);
           if (!snap) continue;
           const key = String(snap.id);
@@ -891,7 +1025,7 @@ export function registerFriendExt(dispatch, deps) {
             s2e3x: snap.sex,
             l2e3vel: snap.level,
             t2o3tal_fc: snap.fc,
-            i2s3_online: snap.online,
+            i2s3_online: hubIsOnline(ctx.hub, snap.id, snap.online),
             l2a3st_login_sec: snap.lastLogoutSec,
             s2h3ow: [],
             o2f3ficer: 1,
@@ -900,6 +1034,7 @@ export function registerFriendExt(dispatch, deps) {
           });
         }
         for (const bid of blocked) {
+          if (isGmBot(bid)) continue;
           const snap = resolvePlayerSnapshot(ctx.store, socialDb, bid);
           if (!snap) continue;
           list.push({
@@ -912,7 +1047,7 @@ export function registerFriendExt(dispatch, deps) {
             s2e3x: snap.sex,
             l2e3vel: snap.level,
             t2o3tal_fc: snap.fc,
-            i2s3_online: snap.online,
+            i2s3_online: hubIsOnline(ctx.hub, snap.id, snap.online),
             l2a3st_login_sec: snap.lastLogoutSec,
             s2h3ow: [],
             o2f3ficer: 1,

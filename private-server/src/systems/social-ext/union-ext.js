@@ -57,11 +57,14 @@ export function getUnionGuilds(socialDb, union) {
   return out;
 }
 
-function formatUnionMember(store, socialDb, union, guild, m) {
+function formatUnionMember(store, socialDb, union, guild, m, hub) {
   const pid = toNum(m?.playerId, 0);
   const snap = resolvePlayerSnapshot(store, socialDb, pid);
   const uPost = pid === toNum(union.leaderId, 0) ? 100 : (toNum(m?.post, 0) >= 80 ? 80 : (toNum(m?.post, 0) >= 60 ? 60 : 10));
   const donRec = union.memberDonates && union.memberDonates[String(pid)];
+  const online = hub && typeof hub.isOnline === "function"
+    ? (hub.isOnline(pid) ? 1 : 0)
+    : (snap ? snap.online : 0);
   return {
     p2l3ayer_id: pid,
     p2l3ayer_name: snap ? snap.name : `玩家${pid}`,
@@ -76,7 +79,7 @@ function formatUnionMember(store, socialDb, union, guild, m) {
     g2u3ild_srv_id: 1,
     g2u3ild_name: guild ? String(guild.name || "") : "",
     l2a3st_logout: snap ? snap.lastLogoutSec : 0,
-    s2t3atus: snap ? snap.online : 0,
+    s2t3atus: online,
     t2i3tle: [],
   };
 }
@@ -161,7 +164,7 @@ export function registerUnionExt(dispatch, deps) {
             const pid = toNum(m.playerId, 0);
             if (!pid || seen.has(pid)) continue;
             seen.add(pid);
-            list.push(formatUnionMember(ctx.store, socialDb, union, g, m));
+            list.push(formatUnionMember(ctx.store, socialDb, union, g, m, ctx.hub));
           }
         }
         return fillReply(protocol, 22001, { l2i3st: list });
@@ -229,7 +232,7 @@ export function registerUnionExt(dispatch, deps) {
         }
         const list = (guild.members || [])
           .filter((m) => m && typeof m === "object" && toNum(m.playerId, 0) > 0)
-          .map((m) => formatUnionMember(ctx.store, socialDb, union, guild, m));
+          .map((m) => formatUnionMember(ctx.store, socialDb, union, guild, m, ctx.hub));
         return fillReply(protocol, 22004, { u2n3ion_id: union.id, g2u3ild_id: guild.id, l2i3st: list });
       },
     },

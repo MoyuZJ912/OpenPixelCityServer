@@ -15,9 +15,13 @@ import {
   buildSCFrame,
   parseSCFrame,
 } from "../../src/codec/index.js";
+import { loadConfigs } from "../../src/config/index.js";
 import { createStore } from "../../src/storage/index.js";
 import { createDispatcher, defaultForFields } from "../../src/systems/dispatch.js";
-import social, { cleanupDeletedPlayers } from "../../src/systems/social/index.js";
+import { createSessionHub } from "../../src/ws/hub.js";
+import { createScheduler } from "../../src/systems/scheduler.js";
+import social, { cleanupDeletedPlayers, runGuildWeeklyReset } from "../../src/systems/social/index.js";
+import { GM_BOT_ID, GM_BOT_NAME } from "../../src/systems/gm/index.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PROTO_PATH = path.resolve(process.env.XK_ROOT || path.resolve(HERE, "../../../.."), "_meta/xkpro.decoded.json");
@@ -44,12 +48,17 @@ function makeTempDir(t) {
   return dir;
 }
 
-function openEnv(dataDir) {
-  const config = { get: () => null };
+const PROJECT_ROOT = path.resolve(process.env.XK_ROOT || path.resolve(HERE, "../../../.."));
+const realConfig = await loadConfigs(PROJECT_ROOT);
+
+function openEnv(dataDir, { withHub = false, withScheduler = false, useRealConfig = false } = {}) {
+  const config = useRealConfig ? realConfig : { get: () => null };
   const store = createStore({ dataDir, log: () => {} });
-  const dispatch = createDispatcher({ protocol, store, config, log: () => {} });
-  social.register(dispatch, { protocol, store, config, log: () => {} });
-  return { store, dispatch };
+  const hub = withHub ? createSessionHub({ protocol, store, log: () => {} }) : undefined;
+  const scheduler = withScheduler ? createScheduler({ log: () => {}, ctx: { hub, store, config } }) : undefined;
+  const dispatch = createDispatcher({ protocol, store, config, hub, scheduler, log: () => {} });
+  social.register(dispatch, { protocol, store, config, hub, scheduler, log: () => {} });
+  return { store, dispatch, hub, scheduler, config };
 }
 
 function addPlayer(env, uid, name, sex = 1) {
@@ -257,7 +266,12 @@ test("好友：15002 申请 → 15005 列表 → 15006 同意 → 15000 双向�
   let bobClient = makeClient(env.store, bob);
 
   let list = await call(env, aliceClient, 15000, {});
-  assert.equal(list.reply.l2i3st.length, 0);
+  assert.equal(list.reply.l2i3st.length, 1);
+  const initBot = list.reply.l2i3st.find((x) => idOf(x.p2l3ayer_id) === GM_BOT_ID);
+  assert.ok(initBot, "permanent GM bot friend must be present");
+  assert.equal(initBot.n2a3me, GM_BOT_NAME);
+  assert.equal(initBot.i2s3_online, 1);
+  assert.ok(initBot.o2f3ficer >= 1);
 
   const request = await call(env, aliceClient, 15002, { p2l3ayer_id: bob.id });
   assert.equal(request.reply.c2o3de, 1);
@@ -272,14 +286,17 @@ test("好友：15002 申请 → 15005 列表 → 15006 同意 → 15000 双向�
   assert.equal(accept.reply.c2o3de, 1);
 
   list = await call(env, aliceClient, 15000, {});
-  assert.equal(list.reply.l2i3st.length, 1);
-  assert.equal(idOf(list.reply.l2i3st[0].p2l3ayer_id), bob.id);
-  assert.equal(list.reply.l2i3st[0].n2a3me, "Bob");
+  assert.equal(list.reply.l2i3st.length, 2);
+  const bobEntry = list.reply.l2i3st.find((x) => idOf(x.p2l3ayer_id) === bob.id);
+  assert.ok(bobEntry);
+  assert.equal(bobEntry.n2a3me, "Bob");
+  assert.ok(list.reply.l2i3st.some((x) => idOf(x.p2l3ayer_id) === GM_BOT_ID));
   assert.equal(env.store.getPlayer(alice.id).state.social.friends.includes(bob.id), true);
 
   const bobList = await call(env, bobClient, 15000, {});
-  assert.equal(bobList.reply.l2i3st.length, 1);
-  assert.equal(idOf(bobList.reply.l2i3st[0].p2l3ayer_id), alice.id);
+  assert.equal(bobList.reply.l2i3st.length, 2);
+  assert.ok(bobList.reply.l2i3st.some((x) => idOf(x.p2l3ayer_id) === alice.id));
+  assert.ok(bobList.reply.l2i3st.some((x) => idOf(x.p2l3ayer_id) === GM_BOT_ID));
 
   const search = await call(env, aliceClient, 15011, { n2a3me: "Bob" });
   assert.equal(search.reply.c2o3de, 1);
@@ -302,28 +319,31 @@ test("好友：15002 申请 → 15005 列表 → 15006 同意 → 15000 双向�
   assert.equal(claim.reply.s2u3cc_list.length, 1);
   assert.equal(idOf(claim.reply.s2u3cc_list[0].p2l3ayer_id), alice.id);
   const bobList2 = await call(env, bobClient, 15000, {});
-  assert.equal(bobList2.reply.l2i3st[0].v2i3gour_gain_status, 1);
+  assert.equal(bobList2.reply.l2i3st.find((x) => idOf(x.p2l3ayer_id) === alice.id).v2i3gour_gain_status, 1);
 
   // 重启后好友/领取状态保留
   env = openEnv(dir);
   aliceClient = makeClient(env.store, env.store.getPlayer(alice.id));
   bobClient = makeClient(env.store, env.store.getPlayer(bob.id));
   const listAfterRestart = await call(env, aliceClient, 15000, {});
-  assert.equal(listAfterRestart.reply.l2i3st.length, 1);
-  assert.equal(idOf(listAfterRestart.reply.l2i3st[0].p2l3ayer_id), bob.id);
+  assert.equal(listAfterRestart.reply.l2i3st.length, 2);
+  assert.ok(listAfterRestart.reply.l2i3st.some((x) => idOf(x.p2l3ayer_id) === bob.id));
+  assert.ok(listAfterRestart.reply.l2i3st.some((x) => idOf(x.p2l3ayer_id) === GM_BOT_ID));
   const bobAfterRestart = await call(env, bobClient, 15000, {});
-  assert.equal(bobAfterRestart.reply.l2i3st.length, 1);
+  assert.equal(bobAfterRestart.reply.l2i3st.length, 2);
 
-  // 删除好友（写）→ 双方列表为空
+  // 删除好友（写）→ 双方列表仅剩 OpenPixelCityServer
   const del = await call(env, bobClient, 15009, {
     l2i3st: [{ p2l3ayer_id: alice.id }],
     k2f3_list: [],
   });
   assert.equal(del.reply.c2o3de, 1);
   const aliceAfterDelete = await call(env, aliceClient, 15000, {});
-  assert.equal(aliceAfterDelete.reply.l2i3st.length, 0);
+  assert.equal(aliceAfterDelete.reply.l2i3st.length, 1);
+  assert.equal(idOf(aliceAfterDelete.reply.l2i3st[0].p2l3ayer_id), GM_BOT_ID);
   const bobAfterDelete = await call(env, bobClient, 15000, {});
-  assert.equal(bobAfterDelete.reply.l2i3st.length, 0);
+  assert.equal(bobAfterDelete.reply.l2i3st.length, 1);
+  assert.equal(idOf(bobAfterDelete.reply.l2i3st[0].p2l3ayer_id), GM_BOT_ID);
 });
 
 test("聊天：11601 发送（含 11606 回推）→ 11602 历史；重启保留；私聊只对相关角色可见", async (t) => {
@@ -381,8 +401,9 @@ test("聊天：11601 发送（含 11606 回推）→ 11602 历史；重启保留
   assert.equal(privateSent.reply.c2o3de, 1);
   const bobPrivate = await call(env, bobClient, 11602, {});
   assert.equal(bobPrivate.reply.m2s3g_list.some((m) => m.m2s3g === "悄悄话" && m.c2h3annel === 5), true);
-  assert.equal(bobPrivate.reply.p2r3ivate_tar.length, 1);
-  assert.equal(idOf(bobPrivate.reply.p2r3ivate_tar[0].t2a3r_player_id), alice.id);
+  assert.equal(bobPrivate.reply.p2r3ivate_tar.length, 2);
+  assert.ok(bobPrivate.reply.p2r3ivate_tar.some((x) => idOf(x.t2a3r_player_id) === alice.id));
+  assert.ok(bobPrivate.reply.p2r3ivate_tar.some((x) => idOf(x.t2a3r_player_id) === GM_BOT_ID && x.t2a3r_name === GM_BOT_NAME));
 
   // 重启后聊天历史仍在
   env = openEnv(dir);
@@ -506,8 +527,255 @@ test("cleanupDeletedPlayers 移除已删角色的社交快照、公会成员与�
     assert.equal(members.reply.m2e3mbers.length, 1);
     assert.equal(idOf(members.reply.m2e3mbers[0].p2l3ayer_id), bob.id);
     const friends = await call(env, cB, 15000);
-    assert.equal(friends.reply.l2i3st.length, 0);
+    assert.equal(friends.reply.l2i3st.length, 1);
+    assert.equal(idOf(friends.reply.l2i3st[0].p2l3ayer_id), GM_BOT_ID);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("13000 修复：无公会时返回合法 b2u3ild_level=1（对应 g4u5ild_build_cfg[2][1]），13005/13006 为 implemented", async (t) => {
+  const dir = makeTempDir(t);
+  const env = openEnv(dir, { useRealConfig: true });
+  const solo = addPlayer(env, "g13000", "SoloGuildless", 1);
+  const cSolo = makeClient(env.store, solo);
+  const cfg2 = realConfig.get("g4u5ild_build_cfg")["2"];
+
+  const r0 = await call(env, cSolo, 13000, {});
+  assert.ok(r0.reply.b2u3ild_level >= 1, "guildless b2u3ild_level must be >= 1");
+  assert.ok(cfg2[String(r0.reply.b2u3ild_level)], "g4u5ild_build_cfg[2][b2u3ild_level] must exist");
+  assert.ok(typeof cfg2[String(r0.reply.b2u3ild_level)].r2e3ward === "string");
+  assert.equal(r0.reply.r2e3ward_type, 1);
+
+  const r6 = await call(env, cSolo, 13006, {});
+  assert.equal(r6.reply.b2u3ild_level, 1);
+  assert.equal(env.dispatch.statusOf(13005), "implemented");
+  assert.equal(env.dispatch.statusOf(13006), "implemented");
+  assert.equal(env.dispatch.statusOf(13000), "implemented");
+
+  // 建会后验证 joinDays 修复（刚加入应命中 1-2 天 7000 比例，而不是被 ms-sec 误算为 10000）
+  await call(env, cSolo, 15303, { n2a3me: "比例测试会", b2o3ard: "", f2l3ag_id: 1, l2e3v: 1, t2y3pe: 0 });
+  const rIn = await call(env, cSolo, 13000, {});
+  assert.equal(rIn.reply.d2a3y_ratio, 7000);
+  assert.equal(rIn.reply.r2a3nk_ratio, 450);
+  const r5 = await call(env, cSolo, 13005, {});
+  assert.equal(r5.reply.l2i3st.length, 1);
+  assert.equal(r5.reply.l2i3st[0].d2a3y_ratio, 7000);
+  assert.equal(r5.reply.l2i3st[0].r2a3nk_ratio, 450);
+});
+
+test("多客户端 hub 实时推送：聊天/好友/公会/在线状态 + 周结算调度器", async (t) => {
+  const dir = makeTempDir(t);
+  const env = openEnv(dir, { withHub: true, withScheduler: true, useRealConfig: true });
+  const alice = addPlayer(env, "h_alice", "Alice", 1);
+  const bob = addPlayer(env, "h_bob", "Bob", 2);
+  const carol = addPlayer(env, "h_carol", "Carol", 1);
+  const cA = makeClient(env.store, alice);
+  const cB = makeClient(env.store, bob);
+  const cC = makeClient(env.store, carol);
+  env.hub.attach(cA);
+  env.hub.attach(cB);
+  env.hub.attach(cC);
+
+  // 世界聊天 11601 -> 全员各收到一次 11606
+  cB.sent.length = 0;
+  cC.sent.length = 0;
+  const wRes = await call(env, cA, 11601, { c2h3annel: 1, t2a3r_player_id: "0~0", m2s3g: "全服广播" });
+  assert.equal(wRes.reply.c2o3de, 1);
+  assert.equal(wRes.pushes.filter((p) => p.id === 11606).length, 1);
+  assert.equal(validateSent(cB.sent).filter((m) => m.id === 11606 && m.decoded.m2s3g === "全服广播").length, 1);
+  assert.equal(validateSent(cC.sent).filter((m) => m.id === 11606 && m.decoded.m2s3g === "全服广播").length, 1);
+
+  // 私聊 11601(channel=5) -> 仅发送者与目标收到 11606
+  cB.sent.length = 0;
+  cC.sent.length = 0;
+  await call(env, cA, 11601, { c2h3annel: 5, t2a3r_player_id: bob.id, m2s3g: "只给Bob" });
+  assert.equal(validateSent(cB.sent).filter((m) => m.id === 11606 && m.decoded.m2s3g === "只给Bob").length, 1);
+  assert.equal(cC.sent.filter((m) => m.id === 11606).length, 0);
+
+  // 好友申请/同意/赠礼/删除 实时推送 + 在线状态
+  cB.sent.length = 0;
+  await call(env, cA, 15002, { p2l3ayer_id: bob.id });
+  assert.ok(validateSent(cB.sent).some((m) => m.id === 15004 && idOf(m.decoded.p2l3ayer_id) === alice.id));
+  cA.sent.length = 0;
+  await call(env, cB, 15006, { p2l3ayer_id: alice.id, t2y3pe: 1 });
+  assert.ok(validateSent(cA.sent).some((m) => m.id === 15001 && m.decoded.t2y3pe === 1 && idOf(m.decoded.l2i3st[0].p2l3ayer_id) === bob.id));
+  const fListOn = await call(env, cA, 15000, {});
+  assert.equal(fListOn.reply.l2i3st.find((x) => idOf(x.p2l3ayer_id) === bob.id).i2s3_online, 1);
+  env.hub.detach(cB);
+  const fListOff = await call(env, cA, 15000, {});
+  assert.equal(fListOff.reply.l2i3st.find((x) => idOf(x.p2l3ayer_id) === bob.id).i2s3_online, 0);
+  env.hub.attach(cB);
+
+  cB.sent.length = 0;
+  await call(env, cA, 15013, { l2i3st: [{ p2l3ayer_id: bob.id }], k2f3_list: [] });
+  assert.ok(validateSent(cB.sent).some((m) => m.id === 15015 && idOf(m.decoded.p2l3ayer_id) === alice.id));
+
+  cA.sent.length = 0;
+  await call(env, cB, 15009, { l2i3st: [{ p2l3ayer_id: alice.id }], k2f3_list: [] });
+  assert.ok(validateSent(cA.sent).some((m) => m.id === 15001 && m.decoded.t2y3pe === 3 && idOf(m.decoded.l2i3st[0].p2l3ayer_id) === bob.id));
+
+  // 公会：申请/同意/频道聊天/公告/改名/捐献/工资/踢人 + 实时在线状态
+  await call(env, cA, 15303, { n2a3me: "实时会", b2o3ard: "", f2l3ag_id: 1, l2e3v: 1, t2y3pe: 1 });
+  const gid = env.store.getPlayer(alice.id).state.social.guildId;
+  cA.sent.length = 0;
+  await call(env, cB, 15304, { i2d: gid });
+  assert.ok(validateSent(cA.sent).some((m) => m.id === 15312 && m.decoded.l2i3st.length === 1));
+  cB.sent.length = 0;
+  await call(env, cA, 15313, { p2l3ayer_id: bob.id, t2y3pe: 1 });
+  const bobJoinPushes = validateSent(cB.sent);
+  assert.ok(bobJoinPushes.some((m) => m.id === 15301));
+  assert.ok(bobJoinPushes.some((m) => m.id === 15300 && idOf(m.decoded.g2u3ild_id) === gid && m.decoded.p2o3st === 20));
+
+  // 公会聊天 11601(channel=4) -> 仅公会成员收到，Carol 收不到
+  cB.sent.length = 0;
+  cC.sent.length = 0;
+  await call(env, cA, 11601, { c2h3annel: 4, t2a3r_player_id: "0~0", m2s3g: "公会内部消息" });
+  assert.equal(validateSent(cB.sent).filter((m) => m.id === 11606 && m.decoded.m2s3g === "公会内部消息").length, 1);
+  assert.equal(cC.sent.filter((m) => m.id === 11606).length, 0);
+
+  // 改名/公告/捐献/工资 -> 成员收到实时推送
+  cB.sent.length = 0;
+  await call(env, cA, 15317, { n2a3me: "新实时会" });
+  assert.ok(validateSent(cB.sent).some((m) => m.id === 15300 && m.decoded.n2a3me === "新实时会" && m.decoded.p2o3st === 20));
+  cB.sent.length = 0;
+  await call(env, cA, 15318, { n2o3tice: "新公告" });
+  assert.ok(validateSent(cB.sent).some((m) => m.id === 15300 && m.decoded.n2a3me === "新实时会"));
+  cB.sent.length = 0;
+  await call(env, cA, 15325, { c2o3unt: 4 });
+  assert.ok(validateSent(cB.sent).some((m) => m.id === 15324 && m.decoded.s2a3crifice_num === 4));
+  cB.sent.length = 0;
+  await call(env, cA, 13004, { p2l3ayer_id: alice.id, r2e3ward_type: 2 });
+  assert.ok(validateSent(cB.sent).some((m) => m.id === 13004 && m.decoded.r2e3ward_type === 2));
+
+  // 在线状态校验（15301）
+  env.hub.detach(cB);
+  const memOff = await call(env, cA, 15301, { g2u3ild_id: 0 });
+  assert.equal(memOff.reply.m2e3mbers.find((m) => idOf(m.p2l3ayer_id) === bob.id).s2t3atus, 0);
+  env.hub.attach(cB);
+  const memOn = await call(env, cA, 15301, { g2u3ild_id: 0 });
+  assert.equal(memOn.reply.m2e3mbers.find((m) => idOf(m.p2l3ayer_id) === bob.id).s2t3atus, 1);
+
+  // 周结算任务已注册且归档/重置/推送
+  assert.ok(env.scheduler.listJobs().includes("social-guild-weekly-reset"));
+  cA.sent.length = 0;
+  cB.sent.length = 0;
+  const resetRes = runGuildWeeklyReset(env.store, env.hub, protocol, { weekKey: "W_PREV", nowSec: 1700000000 });
+  assert.equal(resetRes.guildsReset, 1);
+  assert.equal(resetRes.membersReset, 2);
+  const acc = env.store.getAccount("__xk_social_system__");
+  const gAfter = acc.xkSocialDb.guilds[String(gid)];
+  assert.equal(gAfter.donations, 0);
+  assert.equal(gAfter.claims.length, 0);
+  assert.equal(gAfter.lastWeekArchive.donations, 4);
+  assert.equal(gAfter.weeklyHistory.length, 1);
+  assert.ok(validateSent(cA.sent).some((m) => m.id === 15324 && m.decoded.s2a3crifice_num === 0));
+  assert.ok(validateSent(cB.sent).some((m) => m.id === 15301));
+
+  // 踢出成员 -> 目标收到 15369
+  cB.sent.length = 0;
+  await call(env, cA, 15308, { p2l3ayer_id: bob.id });
+  assert.ok(validateSent(cB.sent).some((m) => m.id === 15369 && m.decoded.t2y3pe === 1));
+});
+
+test("OpenPixelCityServer：永久好友不可删除/拉黑、搜索命中、私聊拦截执行 GM 指令且隔离持久化", async (t) => {
+  const dir = makeTempDir(t);
+  let env = openEnv(dir, { withHub: true, useRealConfig: true });
+  const alice = addPlayer(env, "gm_alice", "Alice", 1);
+  const bob = addPlayer(env, "gm_bob", "Bob", 2);
+  let cA = makeClient(env.store, alice);
+  let cB = makeClient(env.store, bob);
+  env.hub.attach(cA);
+  env.hub.attach(cB);
+
+  // 1) 15000 恒含 GM_BOT_ID，且有效 officer/show，不进入排行榜/玩家索引
+  const f0 = await call(env, cA, 15000, {});
+  const bot = f0.reply.l2i3st.find((x) => idOf(x.p2l3ayer_id) === GM_BOT_ID);
+  assert.ok(bot);
+  assert.equal(bot.n2a3me, GM_BOT_NAME);
+  assert.equal(bot.i2s3_online, 1);
+  assert.ok(bot.o2f3ficer >= 1);
+  assert.ok(bot.s2h3ow.some((s) => s.k2e3y === 3 && s.v2a3l !== "0" && s.v2a3l !== ""));
+  const rank = await call(env, cA, 15611, { i2s3_self: 0 });
+  assert.equal(rank.reply.m2e3m_list.some((x) => idOf(x.i2d) === GM_BOT_ID), false);
+  assert.equal(env.store.getPlayer(GM_BOT_ID), null);
+
+  // 2) 添加/拉黑/删除保护；混合批量删除删除 Bob 但保留并拒绝删除 GM_BOT_ID
+  const addBot = await call(env, cA, 15002, { p2l3ayer_id: GM_BOT_ID });
+  assert.equal(addBot.reply.c2o3de, 0);
+  assert.equal(addBot.reply.m2s3g, `${GM_BOT_NAME} 已是你的好友`);
+
+  const blockBot = await call(env, cA, 15008, { p2l3ayer_id: GM_BOT_ID });
+  assert.equal(blockBot.reply.c2o3de, 0);
+  assert.equal(blockBot.reply.m2s3g, `${GM_BOT_NAME} 不可删除`);
+
+  await call(env, cA, 15002, { p2l3ayer_id: bob.id });
+  await call(env, cB, 15006, { p2l3ayer_id: alice.id, t2y3pe: 1 });
+  cA.sent.length = 0;
+  const mixedDel = await call(env, cA, 15009, {
+    l2i3st: [{ p2l3ayer_id: bob.id }, { p2l3ayer_id: GM_BOT_ID }],
+    k2f3_list: [],
+  });
+  assert.equal(mixedDel.reply.c2o3de, 0);
+  assert.equal(mixedDel.reply.m2s3g, `${GM_BOT_NAME} 不可删除`);
+  assert.ok(mixedDel.pushes.some((p) => p.id === 15001 && p.decoded.t2y3pe === 3 && idOf(p.decoded.l2i3st[0].p2l3ayer_id) === bob.id));
+  const fAfter = await call(env, cA, 15000, {});
+  assert.equal(fAfter.reply.l2i3st.some((x) => idOf(x.p2l3ayer_id) === bob.id), false);
+  assert.equal(fAfter.reply.l2i3st.some((x) => idOf(x.p2l3ayer_id) === GM_BOT_ID), true);
+
+  // 3) 15011 搜索关键词命中
+  for (const kw of ["OpenPixelCityServer", "openpixel", "gm", String(GM_BOT_ID), "助手", "服务器"]) {
+    const s = await call(env, cA, 15011, { n2a3me: kw });
+    assert.equal(s.reply.c2o3de, 1, `search ${kw} should hit`);
+    assert.equal(idOf(s.reply.p2l3ayer_id), GM_BOT_ID);
+    assert.equal(s.reply.n2a3me, GM_BOT_NAME);
+  }
+
+  // 4) 11601 私聊拦截：echo + GM 回复 + 状态同步 + 重启持久化 + 对其他玩家隔离
+  const helpRes = await call(env, cA, 11601, {
+    c2h3annel: 5,
+    t2a3r_player_id: GM_BOT_ID,
+    t2a3r_srv_id: 0,
+    m2s3g: "help",
+  });
+  assert.equal(helpRes.reply.c2o3de, 1);
+  const echo = helpRes.pushes.find((p) => p.id === 11606 && idOf(p.decoded.p2l3ayer_id) === alice.id);
+  const replies = helpRes.pushes.filter((p) => p.id === 11606 && idOf(p.decoded.p2l3ayer_id) === GM_BOT_ID);
+  assert.ok(echo, "must echo player message via 11606");
+  assert.equal(echo.decoded.m2s3g, "help");
+  assert.equal(echo.decoded.only_msg_id, "");
+  assert.equal(idOf(echo.decoded.t2a3r_player_id), GM_BOT_ID);
+  assert.ok(replies.length >= 1, "must push bot reply chunk(s) via 11606");
+  for (const r of replies) {
+    assert.equal(r.decoded.n2a3me, GM_BOT_NAME);
+    assert.equal(r.decoded.only_msg_id, "");
+    assert.equal(r.decoded.likes.length, 0);
+    assert.equal(r.decoded.c2h3annel, 5);
+    assert.equal(idOf(r.decoded.t2a3r_player_id), alice.id);
+    assert.ok(r.decoded.o2f3ficer >= 1);
+    assert.ok(Buffer.byteLength(r.decoded.m2s3g, "utf8") <= 2000);
+  }
+
+  // 货币命令执行并回推同步包
+  const goldRes = await call(env, cA, 11601, {
+    c2h3annel: 5,
+    t2a3r_player_id: GM_BOT_ID,
+    t2a3r_srv_id: 0,
+    m2s3g: "/gold 500",
+  });
+  assert.equal(goldRes.reply.c2o3de, 1);
+  assert.ok(goldRes.pushes.some((p) => p.id !== 11606), "gold command should emit state sync push");
+  assert.ok(goldRes.pushes.some((p) => p.id === 11606 && idOf(p.decoded.p2l3ayer_id) === GM_BOT_ID));
+
+  // 重启后 11602 仍保留私聊记录，且仅 Alice 可见
+  env = openEnv(dir, { withHub: true, useRealConfig: true });
+  cA = makeClient(env.store, env.store.getPlayer(alice.id));
+  cB = makeClient(env.store, env.store.getPlayer(bob.id));
+  const histA = await call(env, cA, 11602, {});
+  assert.ok(histA.reply.m2s3g_list.some((m) => idOf(m.p2l3ayer_id) === alice.id && idOf(m.t2a3r_player_id) === GM_BOT_ID && m.m2s3g === "help"));
+  assert.ok(histA.reply.m2s3g_list.some((m) => idOf(m.p2l3ayer_id) === GM_BOT_ID && idOf(m.t2a3r_player_id) === alice.id));
+  assert.ok(histA.reply.p2r3ivate_tar.some((x) => idOf(x.t2a3r_player_id) === GM_BOT_ID && x.t2a3r_name === GM_BOT_NAME));
+  const histB = await call(env, cB, 11602, {});
+  assert.equal(histB.reply.m2s3g_list.some((m) => idOf(m.p2l3ayer_id) === GM_BOT_ID || idOf(m.t2a3r_player_id) === GM_BOT_ID), false);
+  assert.ok(histB.reply.p2r3ivate_tar.some((x) => idOf(x.t2a3r_player_id) === GM_BOT_ID));
 });

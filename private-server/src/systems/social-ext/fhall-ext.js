@@ -28,7 +28,7 @@ import {
   stationedMap,
   warehouseLimitMap,
 } from "../core/city-logic.js";
-import { productionSnapshot, accumulatedProduction } from "../core/city-prod.js";
+import { productionSnapshot, accumulatedProduction, heroLifeSkillInfo } from "../core/city-prod.js";
 import { pushIfSchema } from "./shared.js";
 
 const PATH = "systems/social-ext/fhall-ext.js";
@@ -304,6 +304,9 @@ export function registerFhallExt(dispatch, deps) {
         const city = r.city;
         if (!city) return fillReply(protocol, 13425, { c2o3de: 0, m2s3g: "未进入主城", uid, heros: [] });
         const coreR = ensureCore(ctx.player, ctx.config);
+        const t = tables(ctx.config);
+        const b = city.buildings && city.buildings.find((x) => toNum(x.uid, 0) === uid);
+        const def = b ? buildingDef(t, b.id) : null;
         const map = stationedMap(city);
         const heros = (coreR.core.heroes.list || []).map((h) => {
           const baseId = toNum(h.b2a3se_id, 0);
@@ -317,14 +320,15 @@ export function registerFhallExt(dispatch, deps) {
               archUid = st.uid;
             }
           }
+          const sl = heroLifeSkillInfo(ctx.config, h, def);
           return {
             hero_id: baseId,
             star: Math.max(1, toNum(h.s2t3ar, 1)),
-            skill_ids: [],
-            skill_lv: 0,
+            skill_ids: sl.skillIds.map((id) => ({ skill_id: id })),
+            skill_lv: sl.skillLv,
             state,
             arch_uid: archUid,
-            skin_id: 0,
+            skin_id: toNum(h.f2a3shion_id, 0),
           };
         });
         return fillReply(protocol, 13425, { c2o3de: 1, m2s3g: "ok", uid, heros });
@@ -347,6 +351,11 @@ export function registerFhallExt(dispatch, deps) {
             const def = buildingDef(t, b.id);
             if (toNum(def?.max_stationed, 0) <= 0) continue;
             const snap = productionSnapshot(t, city, b, sec);
+            const hList = buildingHeroes(b);
+            const totalSkillLv = hList.reduce((acc, ent) => {
+              const sl = heroLifeSkillInfo(ctx.config, { b2a3se_id: ent.hero_id, s2t3ar: ent.star }, def);
+              return acc + sl.skillLv;
+            }, 0);
             list.push({
               arch_uid: toNum(b.uid, 0),
               arch_id: toNum(b.id, 0),
@@ -356,7 +365,7 @@ export function registerFhallExt(dispatch, deps) {
                 output: Math.round(e.num * snap.factor * 1000),
               })),
               hero_add_rate: snap.heroAdd,
-              skill_lv: 0,
+              skill_lv: totalSkillLv,
             });
           }
         }

@@ -22,6 +22,7 @@ import { ensureCore, addCurrency, getCurrency, addHeroByBase, addBagItem } from 
 import { ensureCityState } from "../../src/systems/core/city-logic.js";
 import social from "../../src/systems/social/index.js";
 import socialExt from "../../src/systems/social-ext/index.js";
+import { createSessionHub } from "../../src/ws/hub.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(process.env.XK_ROOT || path.resolve(HERE, "../../../.."));
@@ -63,12 +64,13 @@ function makeTempDir(t) {
   return dir;
 }
 
-async function openEnv(dataDir, { withSocial = true } = {}) {
+async function openEnv(dataDir, { withSocial = true, withHub = false } = {}) {
   const store = createStore({ dataDir, log: () => {} });
-  const dispatch = createDispatcher({ protocol, store, config, log: () => {} });
-  if (withSocial) social.register(dispatch, { protocol, store, config, log: () => {} });
-  const count = await socialExt.register(dispatch, { protocol, store, config, log: () => {} });
-  return { store, dispatch, count };
+  const hub = withHub ? createSessionHub({ protocol, store, log: () => {} }) : undefined;
+  const dispatch = createDispatcher({ protocol, store, config, hub, log: () => {} });
+  if (withSocial) social.register(dispatch, { protocol, store, config, hub, log: () => {} });
+  const count = await socialExt.register(dispatch, { protocol, store, config, hub, log: () => {} });
+  return { store, dispatch, hub, count };
 }
 
 function addPlayer(env, uid, name, { diamonds = 5000, gold = 50000 } = {}) {
@@ -155,8 +157,8 @@ test("registers exactly 113 handlers with zero conflicts and round-trips all sch
     else assert.fail(`unexpected status ${meta.status} for ${id}`);
   }
   assert.equal(implCount + partialCount, 113);
-  assert.equal(partialCount, 15, `expected 15 partial handlers, got ${partialCount}`);
-  assert.equal(implCount, 98, `expected 98 implemented handlers, got ${implCount}`);
+  assert.equal(partialCount, 8, `expected 8 partial handlers, got ${partialCount}`);
+  assert.equal(implCount, 105, `expected 105 implemented handlers, got ${implCount}`);
 
   const p = addPlayer(env, "u_schema", "SchemaTester");
   for (const id of SC_ROUNDTRIP_IDS) {
@@ -649,4 +651,74 @@ test("deleted player references never crash across chat, friend, union, aid, lik
     const res = await call(env, surv, id, req);
     assert.ok(res && typeof res === "object", `handler ${id} crashed on deleted player`);
   }
+});
+
+test("multi-client hub pushes for guild likes, sworn team, and real online status", async (t) => {
+  const dir = makeTempDir(t);
+  const env = await openEnv(dir, { withHub: true });
+  const a = addPlayer(env, "mh_a", "SwornLeader");
+  const b = addPlayer(env, "mh_b", "SwornMate");
+  const sA = makeSession(env.store, a);
+  const sB = makeSession(env.store, b);
+  env.hub.attach(sA);
+  env.hub.attach(sB);
+
+  const sendAs = async (session, id, reqData = {}) => {
+    const cFields = protocol.c1tos2.get(id);
+    const cPayload = { ...defaultForFields(cFields, 0), ...reqData };
+    session.sent.length = 0;
+    await env.dispatch.invoke(session, id, decodeFields(cFields, encodeFields(cFields, cPayload)));
+    return session.sent.map((m) => ({
+      id: m.id,
+      data: decodeFields(protocol.s1toc2.get(m.id), encodeFields(protocol.s1toc2.get(m.id), m.data)),
+    }));
+  };
+
+  // Guild likes 11642 pushes 11641 live to guildmate Bob
+  await sendAs(sA, 15303, { n2a3me: "点赞公会", b2o3ard: "", t2y3pe: 0, l2e3v: 1, f2l3ag_id: 1 });
+  const gid = toId((await sendAs(sA, 15300)).find((m) => m.id === 15300).data.g2u3ild_id);
+  await sendAs(sB, 15304, { i2d: gid });
+  const likesA = (await sendAs(sA, 11640)).find((m) => m.id === 11640).data;
+  const onlyId = likesA.all_list[0].only_id;
+  sB.sent.length = 0;
+  await sendAs(sA, 11642, { only_id: onlyId, rank: 1 });
+  assert.ok(sB.sent.some((m) => m.id === 11641), "guildmate should receive live 11641 push");
+
+  // Union 22001 reflects real hub online status
+  const uOn = (await sendAs(sA, 22001)).find((m) => m.id === 22001).data;
+  assert.equal(uOn.l2i3st.find((m) => toId(m.p2l3ayer_id) === b.id).s2t3atus, 1);
+  env.hub.detach(sB);
+  const uOff = (await sendAs(sA, 22001)).find((m) => m.id === 22001).data;
+  assert.equal(uOff.l2i3st.find((m) => toId(m.p2l3ayer_id) === b.id).s2t3atus, 0);
+  env.hub.attach(sB);
+
+  // Sworn team: apply -> 13124 to leader; approve -> 13111 to both; task claim -> 13122 to both; leave -> 13110/13111 to leader
+  await sendAs(sA, 13104, { n2a3me: "实时结义" });
+  const teamId = toId((await sendAs(sA, 13100)).find((m) => m.id === 13100).data.i2d);
+  sA.sent.length = 0;
+  await sendAs(sB, 13105, { team_id: teamId });
+  assert.ok(sA.sent.some((m) => m.id === 13124), "leader should receive 13124 apply push");
+
+  sB.sent.length = 0;
+  await sendAs(sA, 13113, { player_ids: [{ p2l3ayer_id: b.id }], t2y3pe: 1 });
+  assert.ok(sB.sent.some((m) => m.id === 13111), "new sworn mate should receive 13111 member sync");
+
+  sB.sent.length = 0;
+  await sendAs(sA, 13101, { t2a3sk_id: 1 });
+  assert.ok(sB.sent.some((m) => m.id === 13122), "sworn mate should receive 13122 score sync");
+
+  sA.sent.length = 0;
+  await sendAs(sB, 13106, {});
+  assert.ok(sA.sent.some((m) => m.id === 13110), "leader should receive 13110 member-left push");
+  assert.ok(sA.sent.some((m) => m.id === 13111), "leader should receive 13111 updated mems push");
+
+  // Invite -> 13125 to invitee
+  sB.sent.length = 0;
+  await sendAs(sA, 13117, { player_ids: [{ p2l3ayer_id: b.id }] });
+  assert.ok(sB.sent.some((m) => m.id === 13125), "invitee should receive 13125 invite push");
+
+  // Disband -> 13110/13111 to leader and 13125 cleared for invitee
+  sB.sent.length = 0;
+  await sendAs(sA, 13123, {});
+  assert.ok(sB.sent.some((m) => m.id === 13125), "invitee should receive 13125 clear push on disband");
 });
