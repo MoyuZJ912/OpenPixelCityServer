@@ -192,6 +192,9 @@ function playerSummary(player) {
  * @param {object} opts.dispatch createDispatcher 结果（handle/register/...）
  * @param {Function} [opts.log]
  * @param {number} [opts.key=22]
+ * @param {"local"|"token"} [opts.authMode="local"]
+ * @param {Function} [opts.verifyToken]
+ * @param {object} [opts.runtimeSettings]
  * @param {number} [opts.idleTimeoutMs] 心跳/空闲超时（默认 180000 或 XK_WS_IDLE_MS）
  * @param {number} [opts.sweepIntervalMs] 空闲扫描间隔（默认 15000 或 XK_WS_SWEEP_MS）
  * @returns {{wss: WebSocketServer, close: Function, stats: Function}}
@@ -202,11 +205,22 @@ export function attachWebSocket({
   store,
   config,
   dispatch,
+  hub = null,
   log,
   key = 22,
+  authMode = "local",
+  verifyToken = null,
+  runtimeSettings = null,
   idleTimeoutMs,
   sweepIntervalMs,
 } = {}) {
+  const effectiveAuthMode = authMode ?? "local";
+  if (effectiveAuthMode !== "local" && effectiveAuthMode !== "token") {
+    throw new Error(`attachWebSocket: invalid authMode "${effectiveAuthMode}" (expected "local" or "token")`);
+  }
+  if (effectiveAuthMode === "token" && typeof verifyToken !== "function") {
+    throw new Error("attachWebSocket: verifyToken is required when authMode is 'token'");
+  }
   const logf = typeof log === "function" ? log : () => {};
   const useKey = Number.isInteger(key) && key >= 0 && key <= 255 ? key : 22;
   const c1tos2 = protocol?.c1tos2 instanceof Map ? protocol.c1tos2 : new Map();
@@ -393,23 +407,63 @@ export function attachWebSocket({
     });
   }
 
-  function handleLogin(session, data) {
-    const uid = String(data.a2c3count ?? "").trim();
+  async function handleLogin(session, data) {
+    let uid = String(data.a2c3count ?? "").trim();
     const ver = String(data.c2l3ient_ver ?? "");
     session.ver = ver;
     session.channel = String(data.c2h3annel ?? "");
+    let verifiedToken = null;
+    if (effectiveAuthMode === "token") {
+      const rawToken = String(data.t2o3ken ?? "").trim();
+      if (!rawToken) {
+        statsData.rejected++;
+        replyLoginFailure(session, data, "缺少登录令牌");
+        return;
+      }
+      let res = null;
+      try {
+        res = await verifyToken(rawToken);
+      } catch (e) {
+        recordError(e, `verifyToken sid=${session.sid}`);
+        statsData.rejected++;
+        replyLoginFailure(session, data, "令牌校验服务异常");
+        return;
+      }
+      if (!res || res.ok !== true) {
+        statsData.rejected++;
+        replyLoginFailure(session, data, res?.reason || "登录令牌无效或已过期");
+        return;
+      }
+      const tokenUid = String(res.uid ?? "").trim();
+      if (!tokenUid) {
+        statsData.rejected++;
+        replyLoginFailure(session, data, "登录令牌缺少账号信息");
+        return;
+      }
+      if (uid && tokenUid !== uid) {
+        statsData.rejected++;
+        replyLoginFailure(session, data, "账号与登录令牌不匹配");
+        return;
+      }
+      uid = tokenUid;
+      verifiedToken = res;
+    }
     if (!uid) {
       statsData.rejected++;
       replyLoginFailure(session, data, "账号无效");
       return;
     }
-    // 同一连接切换账号：清理旧绑定，避免 byUid/角色残留。
-    if (session.uid && session.uid !== uid) {
-      if (byUid.get(session.uid) === session) byUid.delete(session.uid);
-      session.playerId = null;
-      session.player = null;
-      session.nickname = "";
-      session.firstRoundTriggered = false;
+    try {
+      const existing = typeof store?.getAccount === "function" ? store.getAccount(uid) : null;
+      if (existing && existing.banned === true) {
+        statsData.rejected++;
+        replyLoginFailure(session, data, "账号已被封禁");
+        return;
+      }
+    } catch (e) {
+      recordError(e, `getAccount uid=${uid}`);
+      replyLoginFailure(session, data, "账号服务异常");
+      return;
     }
     let j = {};
     if (data.j2s3on) {
@@ -424,12 +478,26 @@ export function attachWebSocket({
       return;
     }
     if (!account) account = { uid, token: `local-token-${uid}` };
+    if (account.banned === true) {
+      statsData.rejected++;
+      replyLoginFailure(session, data, "账号已被封禁");
+      return;
+    }
+
+    // 同一连接切换账号：清理旧绑定，避免 byUid/角色残留。
+    if (session.uid && session.uid !== uid) {
+      if (byUid.get(session.uid) === session) byUid.delete(session.uid);
+      session.playerId = null;
+      session.player = null;
+      session.nickname = "";
+      session.firstRoundTriggered = false;
+    }
 
     session.uid = uid;
     session.account = account;
     session.authenticated = true;
     session.channel = session.channel || String(account.channel ?? "");
-    const nickFromJoin = pickNickname(j);
+    const nickFromJoin = pickNickname(j) || (verifiedToken?.username ? normalizeName(verifiedToken.username) : "");
     if (nickFromJoin && !pickNickname(account) && store.saveAccount) {
       account.username = nickFromJoin;
       try { store.saveAccount(account); } catch {}
@@ -586,13 +654,19 @@ export function attachWebSocket({
       session.send(ID_ENTER_PLAYER, { c2o3de: 0, m2s3g: "角色不存在" });
       return;
     }
+    let acct = null;
+    try {
+      acct = store?.getAccount?.(session.uid) || null;
+      if (acct) session.account = acct;
+    } catch {}
+    if (acct?.banned === true || session.account?.banned === true) {
+      statsData.rejected++;
+      session.send(ID_ENTER_PLAYER, { c2o3de: 0, m2s3g: "账号已被封禁" });
+      return;
+    }
     session.playerId = player.id;
     session.player = player;
     session.nickname = String(player.name ?? session.nickname ?? "");
-    try {
-      const acct = store?.getAccount?.(session.uid);
-      if (acct) session.account = acct;
-    } catch {}
     session.send(ID_ENTER_PLAYER, { c2o3de: 1, m2s3g: "ok" });
     logf(`[ws] enterPlayer sid=${session.sid} uid=${session.uid} player=${player.id}`);
     // 10003 不在 c1tos2：由网关在进入成功后主动推送。open_time 取角色开服/创建时间。
@@ -645,7 +719,7 @@ export function attachWebSocket({
         session.send(ID_HEARTBEAT, { t2i3me: nowSec() });
         return;
       case ID_LOGIN:
-        handleLogin(session, data);
+        await handleLogin(session, data);
         return;
       case ID_CREATE_PLAYER:
         handleCreatePlayer(session, data);
@@ -688,6 +762,7 @@ export function attachWebSocket({
   wss.on("connection", (ws, req) => {
     const session = makeSession(ws, req);
     sessions.add(session);
+    if (hub && typeof hub.attach === "function") hub.attach(session);
     statsData.connections = sessions.size;
     statsData.totalConnections++;
     logf(`[ws] connect sid=${session.sid} from=${session.remoteAddress} path=${session.path}`);
@@ -731,6 +806,7 @@ export function attachWebSocket({
 
     ws.on("close", (code) => {
       sessions.delete(session);
+      if (hub && typeof hub.detach === "function") hub.detach(session);
       statsData.connections = sessions.size;
       statsData.logouts++;
       if (session.uid && byUid.get(session.uid) === session) byUid.delete(session.uid);
@@ -791,6 +867,7 @@ export function attachWebSocket({
       rejected: statsData.rejected,
       accountsOnline: byUid.size,
       idleTimeoutMs: idleMs,
+      authMode: effectiveAuthMode,
     };
   }
 

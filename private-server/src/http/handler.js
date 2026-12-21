@@ -76,11 +76,44 @@ function md5Hex(text) {
   return crypto.createHash("md5").update(text, "utf8").digest("hex");
 }
 
-function applyCors(res) {
+function applyCors(res, allowAuthHeaders = false) {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+  res.setHeader(
+    "Access-Control-Allow-Headers",
+    allowAuthHeaders ? "Content-Type, Authorization, X-Internal-Token" : "Content-Type",
+  );
   res.setHeader("Access-Control-Max-Age", "600");
+}
+
+function timingSafeStringEqual(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function isLoopbackAddress(addr) {
+  if (typeof addr !== "string") return false;
+  return addr === "127.0.0.1" || addr === "::1" || addr === "::ffff:127.0.0.1";
+}
+
+function sanitizeAuthResult(result) {
+  if (!result || typeof result !== "object") return { ok: false, error: "auth error" };
+  if (result.ok) {
+    return {
+      ok: true,
+      uid: result.uid,
+      username: result.username,
+      token: result.token,
+      expiresAt: result.expiresAt,
+    };
+  }
+  return {
+    ok: false,
+    error: result.error || "auth failed",
+  };
 }
 
 function isGetLike(method) {
@@ -262,11 +295,30 @@ function verifySignedBody(data) {
   return { ok: true, channel, account, dateTime };
 }
 
-export function createHttpHandler({ projectRoot, wsPort, store, config, dispatch, log, kickUid, onAccountDeleted } = {}) {
+export function createHttpHandler({
+  projectRoot,
+  wsPort,
+  store,
+  config,
+  dispatch,
+  log,
+  kickUid,
+  onAccountDeleted,
+  dispatchServers,
+  authService,
+  internalSecret,
+} = {}) {
   if (!projectRoot) throw new Error("createHttpHandler: projectRoot is required");
   const root = path.resolve(projectRoot);
   const wsPortNumber = Number(wsPort);
   const port = Number.isFinite(wsPortNumber) && wsPortNumber > 0 ? wsPortNumber : wsPort;
+  const configuredServers = Array.isArray(dispatchServers) && dispatchServers.length > 0
+    ? dispatchServers
+    : null;
+  const hasAuth = Boolean(authService && typeof authService.verifyToken === "function");
+  const configuredInternalSecret = typeof internalSecret === "string" && internalSecret.length > 0
+    ? internalSecret
+    : "";
   const logFn = typeof log === "function" ? log : () => {};
   const safeLog = (...args) => {
     try {
@@ -444,10 +496,37 @@ export function createHttpHandler({ projectRoot, wsPort, store, config, dispatch
     const isTagRequest = body && body.ms_id !== undefined && body.ms_id !== null && (body.pf !== undefined || body.p !== undefined);
     if (isTagRequest) {
       const tagPf = String(body.pf || "xkbeta");
+      if (configuredServers) {
+        const rendered = configuredServers.map((entry) => renderServerEntry(req, entry));
+        const filtered = rendered.filter((entry) => entry.pf === tagPf);
+        // 若请求的 tag pf 在配置列表中无匹配项，回退到全量列表，避免选服 UI 空白。
+        return sendJson(req, res, 200, {
+          data: {
+            ms_id: body.ms_id,
+            sl: filtered.length > 0 ? filtered : rendered,
+          },
+        });
+      }
       return sendJson(req, res, 200, {
         data: {
           ms_id: body.ms_id,
           sl: [localServerEntry(req, tagPf, "本地服")],
+        },
+      });
+    }
+    if (configuredServers) {
+      const ds = configuredServers.map((entry) => renderServerEntry(req, entry));
+      const ms = {};
+      for (const entry of ds) {
+        ms[entry.pf] = (ms[entry.pf] || 0) + 1;
+      }
+      return sendJson(req, res, 200, {
+        data: {
+          pld: [],
+          wss: ds.some((entry) => entry.isWss),
+          wh: 0,
+          ms,
+          ds,
         },
       });
     }
@@ -462,6 +541,26 @@ export function createHttpHandler({ projectRoot, wsPort, store, config, dispatch
         ds: [localServerEntry(req, "xkbeta", "本地服")],
       },
     });
+  }
+
+  function renderServerEntry(req, entry) {
+    const entryHost = typeof entry.h === "string" && entry.h.trim() !== "" ? entry.h.trim() : "auto";
+    const entryPort = Number(entry.port);
+    return {
+      pf: entry.pf || "xkbeta",
+      sid: Number(entry.sid) || 1,
+      sn: entry.sn || `服务器${entry.sid || 1}`,
+      h: entryHost === "auto" ? clientWsHost(req) : entryHost,
+      port: Number.isFinite(entryPort) && entryPort > 0 ? entryPort : port,
+      state: entry.state === 1 ? 1 : SERVER_STATE_NORMAL,
+      isWss: Boolean(entry.isWss),
+      isOpen: entry.isOpen !== false,
+      is_full: Boolean(entry.is_full),
+      new: Boolean(entry.new),
+      role: [],
+      roleLv: 0,
+      ot: 0,
+    };
   }
 
   function localServerEntry(req, pf, sn) {
@@ -528,21 +627,117 @@ export function createHttpHandler({ projectRoot, wsPort, store, config, dispatch
     return sendJson(req, res, 200, { ok: true, http: httpPort, wsPort: port });
   }
 
+  async function handleAuthRegister(req, res) {
+    if (req.method !== "POST") return sendMethodNotAllowed(req, res, "POST, OPTIONS");
+    let body;
+    try {
+      body = await readJsonBody(req);
+    } catch (err) {
+      if (err instanceof HttpError) return sendJson(req, res, err.status, { ok: false, error: err.message });
+      return sendJson(req, res, 400, { ok: false, error: "invalid json" });
+    }
+    const meta = body.meta && typeof body.meta === "object" && !Array.isArray(body.meta)
+      ? body.meta
+      : undefined;
+    const result = authService.register(body.username, body.password, meta);
+    const status = result?.status || (result?.ok ? 201 : 400);
+    return sendJson(req, res, status, sanitizeAuthResult(result));
+  }
+
+  async function handleAuthLogin(req, res) {
+    if (req.method !== "POST") return sendMethodNotAllowed(req, res, "POST, OPTIONS");
+    let body;
+    try {
+      body = await readJsonBody(req);
+    } catch (err) {
+      if (err instanceof HttpError) return sendJson(req, res, err.status, { ok: false, error: err.message });
+      return sendJson(req, res, 400, { ok: false, error: "invalid json" });
+    }
+    const result = authService.login(body.username, body.password);
+    const status = result?.status || (result?.ok ? 200 : 401);
+    return sendJson(req, res, status, sanitizeAuthResult(result));
+  }
+
+  function handleAuthMe(req, res) {
+    if (!isGetLike(req.method)) return sendMethodNotAllowed(req, res, "GET, HEAD, OPTIONS");
+    const authHeader = String((req.headers && req.headers.authorization) || "");
+    const match = /^Bearer\s+(.+)$/i.exec(authHeader);
+    if (!match || !match[1].trim()) {
+      return sendJson(req, res, 401, { ok: false, error: "missing bearer token" });
+    }
+    const verified = authService.verifyToken(match[1].trim());
+    if (!verified.ok) {
+      return sendJson(req, res, 401, { ok: false, error: verified.reason || "invalid token" });
+    }
+    if (store && typeof store.getAccount === "function") {
+      const acc = store.getAccount(verified.uid);
+      if (!acc) return sendJson(req, res, 401, { ok: false, error: "account not found" });
+      if (acc.banned === true) return sendJson(req, res, 403, { ok: false, error: "account is banned" });
+    }
+    return sendJson(req, res, 200, {
+      ok: true,
+      uid: verified.uid,
+      username: verified.username,
+      exp: verified.exp,
+    });
+  }
+
+  async function handleInternalVerifyToken(req, res) {
+    if (req.method !== "POST") return sendMethodNotAllowed(req, res, "POST, OPTIONS");
+    if (configuredInternalSecret) {
+      const headerToken = String((req.headers && req.headers["x-internal-token"]) || "");
+      if (!timingSafeStringEqual(headerToken, configuredInternalSecret)) {
+        return sendJson(req, res, 403, { ok: false, error: "forbidden" });
+      }
+    } else if (!isLoopbackAddress(req.socket && req.socket.remoteAddress)) {
+      return sendJson(req, res, 403, { ok: false, error: "forbidden" });
+    }
+    let body;
+    try {
+      body = await readJsonBody(req);
+    } catch (err) {
+      if (err instanceof HttpError) return sendJson(req, res, err.status, { ok: false, error: err.message });
+      return sendJson(req, res, 400, { ok: false, error: "invalid json" });
+    }
+    if (typeof body.token !== "string" || !body.token.trim()) {
+      return sendJson(req, res, 400, { ok: false, error: "token is required" });
+    }
+    const verified = authService.verifyToken(body.token.trim());
+    if (!verified.ok) {
+      return sendJson(req, res, 401, { ok: false, reason: verified.reason || "invalid_token" });
+    }
+    if (store && typeof store.getAccount === "function") {
+      const acc = store.getAccount(verified.uid);
+      if (!acc) return sendJson(req, res, 401, { ok: false, reason: "account_not_found" });
+      if (acc.banned === true) return sendJson(req, res, 403, { ok: false, reason: "banned" });
+    }
+    return sendJson(req, res, 200, {
+      ok: true,
+      uid: verified.uid,
+      username: verified.username,
+      exp: verified.exp,
+    });
+  }
+
   function handleRoot(req, res) {
     if (!isGetLike(req.method)) return sendMethodNotAllowed(req, res, "GET, HEAD, OPTIONS");
+    const endpoints = [
+      "/formal/bilibili/**",
+      "/formal/newwxxk/xkclubimg.png",
+      "/xk/**",
+      "/ip/addr",
+      "/serversV15",
+      "/notices",
+      "/health",
+    ];
+    if (hasAuth) {
+      endpoints.push("/auth/register", "/auth/login", "/auth/me", "/internal/verify-token");
+    }
     return sendJson(req, res, 200, {
       ok: true,
       service: "指尖像素城本地私服 HTTP 网关",
       wsPort: port,
-      endpoints: [
-        "/formal/bilibili/**",
-        "/formal/newwxxk/xkclubimg.png",
-        "/xk/**",
-        "/ip/addr",
-        "/serversV15",
-        "/notices",
-        "/health",
-      ],
+      endpoints,
     });
   }
 
@@ -569,6 +764,14 @@ export function createHttpHandler({ projectRoot, wsPort, store, config, dispatch
     }
     if (segments.length === 1 && segments[0] === "serversV15") return handleServersV15(req, res);
     if (segments.length === 1 && segments[0] === "notices") return handleNotices(req, res);
+    if (hasAuth && segments.length === 2 && segments[0] === "auth") {
+      if (segments[1] === "register") return handleAuthRegister(req, res);
+      if (segments[1] === "login") return handleAuthLogin(req, res);
+      if (segments[1] === "me") return handleAuthMe(req, res);
+    }
+    if (hasAuth && segments.length === 2 && segments[0] === "internal" && segments[1] === "verify-token") {
+      return handleInternalVerifyToken(req, res);
+    }
     if (segments.length === 1 && segments[0] === "accounts") return handleRegisterAccount(req, res);
     if (segments.length === 2 && segments[0] === "accounts") return handleDeleteAccount(req, res, segments[1]);
     if (segments.length === 1 && segments[0] === "health") return handleHealth(req, res);
@@ -576,7 +779,7 @@ export function createHttpHandler({ projectRoot, wsPort, store, config, dispatch
   }
 
   return async function handler(req, res) {
-    applyCors(res);
+    applyCors(res, hasAuth);
     try {
       await route(req, res);
     } catch (err) {

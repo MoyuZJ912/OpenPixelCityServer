@@ -1,0 +1,130 @@
+# 指尖像素城本地私服 YAML 配置示例
+# 使用方式：
+#   1. 复制为 server.yaml（与 package.json 同级）并按需修改
+#   2. 或通过 --config /path/to/server.yaml 或环境变量 XK_CONFIG 指定
+#   3. 环境变量与命令行参数会覆盖此文件中的对应项
+#
+# 优先级：默认值 < server.yaml < 环境变量 < CLI 参数
+
+# 运行模式：
+#   all      = 单进程同时启动 HTTP Dispatch + WS Game 服（默认）
+#   dispatch = 仅启动 HTTP Dispatch（静态资源、选服列表、账号鉴权）
+#   game     = 仅启动 WS Game 游戏服（不监听 HTTP 端口）
+mode: all
+
+http:
+  host: "0.0.0.0"
+  port: 8088
+
+ws:
+  host: "0.0.0.0"
+  port: 9001
+
+# Dispatch 选服列表（serversV15 返回）
+#   h: "auto"  = 根据请求头 x-forwarded-host/x-real-host 自动回填，否则回退 127.0.0.1
+#   state: 0   = 正常（客户端 SerState.n2o3rmal = 0）
+#   state: 1   = 维护/关闭（客户端 SerState.close = 1，请勿将正常服设为 1）
+# 若省略 dispatch.servers，将自动生成 1 个指向 ws.port 的本地服条目。
+dispatch:
+  servers:
+    - sid: 1
+      sn: "本地服"
+      pf: "xkbeta"
+      h: "auto"
+      port: 9001
+      isWss: false
+      state: 0
+      isOpen: true
+      is_full: false
+      new: false
+
+# 鉴权配置：
+#   mode: local = 本地开发模式，WS 直接放行（仍检查封禁状态）
+#   mode: token = 强制校验 Dispatch 签发的 HMAC Token（分离部署推荐）
+auth:
+  mode: local
+  # 留空时自动生成并保存到 data/auth-secret.json（权限 0600）。
+  # dispatch 与 game 分离部署时，两节点必须配置同一个 secret。
+  secret: ""
+  tokenTtlSec: 604800
+  allowRegister: true
+
+# 游戏内 GM 指令默认开关（可在管理后台实时修改，持久化于 data/runtime-settings.json）
+gm:
+  enabled: true
+  defaultAllowNewUsers: true
+
+# 可选独立管理后台（默认关闭，仅监听本机 127.0.0.1）
+# password 留空时首次启动会随机生成 18 位强密码并在日志打印一次，
+# 磁盘 data/admin.json 仅保存 scrypt 哈希（权限 0600）。
+admin:
+  enabled: false
+  host: "127.0.0.1"
+  port: 8091
+  username: "admin"
+  password: ""
+
+# =====================================================================
+# 部署模板 A：纯 Dispatch 节点（mode: dispatch，多游戏服 YAML 列表）
+# =====================================================================
+# mode: dispatch
+# http:
+#   host: "0.0.0.0"
+#   port: 8088
+# dispatch:
+#   servers:
+#     - sid: 1
+#       sn: "一区·星光城"
+#       pf: "xkbeta"
+#       h: "game1.example.com"
+#       port: 9001
+#       isWss: true
+#       state: 0
+#       isOpen: true
+#       is_full: false
+#       new: false
+#     - sid: 2
+#       sn: "二区·像素港"
+#       pf: "xkbeta"
+#       h: "192.168.1.50"
+#       port: 9002
+#       isWss: false
+#       state: 0
+#       isOpen: true
+#       is_full: false
+#       new: true
+#     - sid: 3
+#       sn: "三区·维护中"
+#       pf: "xkbeta"
+#       h: "auto"
+#       port: 9003
+#       isWss: false
+#       state: 1
+#       isOpen: false
+#       is_full: false
+#       new: false
+# auth:
+#   mode: token
+#   secret: "replace-with-shared-64-hex-secret"
+#   tokenTtlSec: 604800
+#   allowRegister: true
+
+# =====================================================================
+# 部署模板 B：纯 Game 节点（mode: game，启用 Token 校验与管理后台）
+# =====================================================================
+# mode: game
+# ws:
+#   host: "0.0.0.0"
+#   port: 9001
+# auth:
+#   mode: token
+#   secret: "replace-with-shared-64-hex-secret"
+# gm:
+#   enabled: true
+#   defaultAllowNewUsers: false
+# admin:
+#   enabled: true
+#   host: "127.0.0.1"
+#   port: 8091
+#   username: "admin"
+#   password: ""

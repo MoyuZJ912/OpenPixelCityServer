@@ -84,10 +84,14 @@ function mergeFields(fields, base, extra) {
   return out;
 }
 
-export function createDispatcher({ protocol, store, config, log = console.log }) {
+import { NOOP_HUB } from "../ws/hub.js";
+import { NOOP_SCHEDULER } from "./scheduler.js";
+
+export function createDispatcher({ protocol, store, config, hub = NOOP_HUB, scheduler = NOOP_SCHEDULER, runtimeSettings = null, log = console.log }) {
   const handlers = new Map();
   const metas = new Map();
   const stats = new Map();
+  const unhandledHits = new Map();
 
   function register(id, fn, info = {}) {
     if (typeof id !== "number" || !Number.isInteger(id)) throw new Error(`bad protocol id ${id}`);
@@ -119,15 +123,19 @@ export function createDispatcher({ protocol, store, config, log = console.log })
   async function invoke(session, id, data) {
     const fields = protocol.s1toc2.get(id);
     const now = Math.floor(Date.now() / 1000);
+    const account = session?.account ?? (session?.uid && typeof store?.getAccount === "function" ? store.getAccount(session.uid) : undefined);
     const ctx = {
       session,
       id,
       data: data || {},
-      account: session.account,
-      player: session.player,
+      account,
+      player: session?.player,
       store,
       config,
       proto: protocol,
+      hub,
+      scheduler,
+      runtimeSettings,
       now: Date.now(),
       serverNow: now,
       reply: (obj) => {
@@ -151,7 +159,11 @@ export function createDispatcher({ protocol, store, config, log = console.log })
     stats.set(id, st);
     const fn = handlers.get(id);
     if (!fn) {
-      // 通用占位策略：同 id 有 S→C schema 则回默认成功包；否则忽略
+      // 通用占位策略：同 id 有 S→C schema 则回默认成功包；否则忽略，并记录命中次数供排障
+      const hit = unhandledHits.get(id) || { id, hits: 0, hasSchema: Boolean(fields), lastAt: 0 };
+      hit.hits++;
+      hit.lastAt = Date.now();
+      unhandledHits.set(id, hit);
       if (fields) {
         try { sendDefault(session, id, {}, now); } catch (e) {
           st.errors++;
@@ -182,5 +194,5 @@ export function createDispatcher({ protocol, store, config, log = console.log })
     }));
   }
 
-  return { register, handle: invoke, invoke, statusOf, list, handlers, metas, stats };
+  return { register, handle: invoke, invoke, statusOf, list, handlers, metas, stats, unhandledHits, hub, scheduler, runtimeSettings };
 }
