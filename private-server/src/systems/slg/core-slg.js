@@ -41,7 +41,10 @@ import {
   computeRealmHolys,
   maxMassTeamNum,
   sendPush,
+  fanoutPush,
+  realmPlayerIds,
 } from "./core-shared.js";
+import { simulateBattle } from "../battle/engine.js";
 
 function computeSeasonStage(season, now) {
   const elapsed = Math.max(0, now - toNum(season?.startTime, now));
@@ -158,11 +161,11 @@ function build18304Payload(ctx, worldDb, slgState) {
 
 function build18306Payload(ctx, worldDb, slgState) {
   const now = nowSec(ctx);
-  const brief = safePlayerBrief(ctx.player);
+  const brief = ctx?.player ? safePlayerBrief(ctx.player) : { id: 0 };
   const list = [];
   const seen = new Set();
   for (const m of worldDb.masses || []) {
-    if (!m || !isPlayerAlive(ctx.store, m.playerId) || !Array.isArray(m.moveList) || m.moveList.length === 0) continue;
+    if (!m || !isPlayerAlive(ctx?.store, m.playerId) || !Array.isArray(m.moveList) || m.moveList.length === 0) continue;
     const key = `${m.playerId}_${m.camp}`;
     seen.add(key);
     list.push({
@@ -177,22 +180,35 @@ function build18306Payload(ctx, worldDb, slgState) {
       })),
     });
   }
-  for (let c = 1; c <= 3; c++) {
-    const key = `${brief.id}_${c}`;
-    if (seen.has(key)) continue;
-    const t = slgState.teams[c];
-    if (!t || !Array.isArray(t.moveList) || t.moveList.length === 0) continue;
-    list.push({
-      player_id: brief.id,
-      camp: c,
-      x: toNum(t.x, 0),
-      y: toNum(t.y, 0),
-      move_list: t.moveList.map((mv) => ({
-        t_x: toNum(mv.t_x, 0),
-        t_y: toNum(mv.t_y, 0),
-        left_time: Math.max(0, toNum(mv.endTime, now) - now),
-      })),
-    });
+  const pushPlayerTeams = (pid, st) => {
+    if (!pid || !st?.teams) return;
+    for (let c = 1; c <= 3; c++) {
+      const key = `${pid}_${c}`;
+      if (seen.has(key)) continue;
+      const t = st.teams[c];
+      if (!t || !Array.isArray(t.moveList) || t.moveList.length === 0) continue;
+      seen.add(key);
+      list.push({
+        player_id: pid,
+        camp: c,
+        x: toNum(t.x, 0),
+        y: toNum(t.y, 0),
+        move_list: t.moveList.map((mv) => ({
+          t_x: toNum(mv.t_x, 0),
+          t_y: toNum(mv.t_y, 0),
+          left_time: Math.max(0, toNum(mv.endTime, now) - now),
+        })),
+      });
+    }
+  };
+  if (brief.id > 0 && slgState) pushPlayerTeams(brief.id, slgState);
+  if (ctx?.store && typeof ctx.store.getPlayer === "function" && typeof ctx?.hub?.onlinePlayerIds === "function") {
+    for (const pid of ctx.hub.onlinePlayerIds()) {
+      if (pid === brief.id) continue;
+      const p = ctx.store.getPlayer(pid);
+      const st = p?.state?.slg?.core?.slg;
+      if (st) pushPlayerTeams(pid, st);
+    }
   }
   return { list };
 }
@@ -272,12 +288,31 @@ function resolveCombatOnPoint(ctx, worldDb, slgState, point, camp, attackerCount
     return { captured: false, reinforced: true, rewards: [] };
   }
 
-  // 进攻中立/敌方据点
+  // 进攻中立/敌方据点（接入 simulateBattle 执行真实回合制 PvP/PvE 战斗结算）
   const prevRealm = toNum(point.realm, 0);
   advanceSlgTask(slgState, "attack", toNum(cfgRow.t2y3pe, 1));
-  const dmg = Math.min(point.leftShield, rawDmg);
+  const ownerPlayer = (
+    point.ownerId > 0
+    && point.ownerId !== brief.id
+    && typeof ctx.store?.getPlayer === "function"
+  ) ? ctx.store.getPlayer(point.ownerId) : null;
+  const sim = simulateBattle({
+    player: ctx.player,
+    config: ctx.config,
+    defPlayer: ownerPlayer && ownerPlayer.state?.core?.heroes?.list?.length ? ownerPlayer : undefined,
+    atkFc: Math.max(5000, Math.floor(baseFc * attackerCount * (1 + atkBonusPct / 100))),
+    atkBonusPct,
+    enemyFc: Math.max(1000, toNum(point.leftShield, 10000) * 2),
+    enemyName: point.name,
+    enemyId: point.ownerId || (980000 + toNum(point.id, 1)),
+    battleType: 18312,
+    maxRounds: 15,
+    seed: (brief.id * 31 + toNum(point.id, 1) * 17 + now) >>> 0,
+  });
+  const effectiveRawDmg = sim.win ? rawDmg : Math.max(1, Math.floor(rawDmg * 0.55));
+  const dmg = Math.min(point.leftShield, effectiveRawDmg);
   point.leftShield = Math.max(0, point.leftShield - dmg);
-  const scoreGain = Math.max(10, Math.floor(toNum(cfgRow.s2c3ore, 10) * 0.5));
+  const scoreGain = Math.max(10, Math.floor(toNum(cfgRow.s2c3ore, 10) * (sim.win ? 0.5 : 0.25)));
   const coreGain = 5;
   slgState.score += scoreGain;
   slgState.dailyScore += scoreGain;
@@ -321,11 +356,12 @@ function resolveCombatOnPoint(ctx, worldDb, slgState, point, camp, attackerCount
   } else {
     pushReport(worldDb, slgState, ctx, 1, `${brief.name}进攻了${point.name}，造成${dmg}护盾伤害`, prevRealm);
   }
-  return { captured, reinforced: false, rewards, dmg };
+  return { captured, reinforced: false, rewards, dmg, win: sim.win, playId: sim.playId };
 }
 
 function resetMassTeam(ctx, worldDb, slgState, brief, mass) {
   const now = nowSec(ctx);
+  const affectedMembers = [];
   for (const m of mass.members || []) {
     if (!m) continue;
     if (m.playerId === brief.id && slgState.teams[m.camp]) {
@@ -355,8 +391,19 @@ function resetMassTeam(ctx, worldDb, slgState, brief, mass) {
         delete otherTeam.targetY;
         ctx.store.savePlayer?.(other);
         recordRemovedTroop(worldDb, m.playerId, m.camp, now);
+        affectedMembers.push(other);
       }
     }
+  }
+  return affectedMembers;
+}
+
+function notifyMembers18303(ctx, protocol, members) {
+  if (!ctx?.hub || typeof ctx.hub.sendToPlayer !== "function" || !protocol?.s1toc2?.has(18303)) return;
+  for (const p of members || []) {
+    const st = p?.state?.slg?.core?.slg;
+    if (!p?.id || !st) continue;
+    ctx.hub.sendToPlayer(p.id, 18303, build18303Payload({ player: p, config: ctx.config }, st));
   }
 }
 
@@ -437,22 +484,22 @@ export function buildSlgHandlers(protocol) {
       },
     },
 
-    // 18305: 地图移除部队快照（无多连接广播）
+    // 18305: 地图移除部队快照（已接入 hub 多客户端实时 WS 推送扇出）
     {
       id: 18305,
-      status: "partial",
-      note: "返回近期离场/解散部队快照（TTL 300s），无多客户端实时 WS 推送扇出",
+      status: "implemented",
+      note: "返回近期离场/解散部队快照（TTL 300s），离场/取消/解散/结算时通过 hub 实时全服广播",
       fn: async (ctx) => {
         const { db } = loadWorldDb(ctx);
         return fillReply(protocol, 18305, { list: getActiveRemovedTroops(db, nowSec(ctx)) });
       },
     },
 
-    // 18306: 地图部队移动更新快照（无多连接广播）
+    // 18306: 地图部队移动更新快照（已接入 hub 多客户端实时 WS 推送与调度器到达结算）
     {
       id: 18306,
-      status: "partial",
-      note: "返回当前行军中部队与集结移动快照，无多客户端实时 WS 推送扇出",
+      status: "implemented",
+      note: "返回当前行军中部队与集结移动快照，行军出发与到达结算时通过 hub 实时广播",
       fn: async (ctx) => {
         const { db } = loadWorldDb(ctx);
         const { state } = ensureSlgState(ctx, db);
@@ -643,9 +690,9 @@ export function buildSlgHandlers(protocol) {
         savePlayer(ctx);
         saveWorldDb(ctx, acc);
 
-        sendPush(ctx, protocol, 18302, build18302Payload(db));
+        fanoutPush(ctx, protocol, 18302, build18302Payload(db));
         sendPush(ctx, protocol, 18303, build18303Payload(ctx, state));
-        sendPush(ctx, protocol, 18306, build18306Payload(ctx, db, state));
+        fanoutPush(ctx, protocol, 18306, build18306Payload(ctx, db, state));
         return fillReply(protocol, 18312, {
           code: 1,
           msg: outcome.captured ? "占领成功" : outcome.reinforced ? "增援成功" : "进攻完成",
@@ -756,9 +803,14 @@ export function buildSlgHandlers(protocol) {
         savePlayer(ctx);
         saveWorldDb(ctx, acc);
 
+        const alertTargets = new Set(realmPlayerIds(db, state.realm));
+        const guildId = toNum(ctx.player?.state?.social?.guildId, 0);
+        if (guildId > 0 && typeof ctx.hub?.guildMemberIds === "function") {
+          for (const mid of ctx.hub.guildMemberIds(guildId)) alertTargets.add(mid);
+        }
         sendPush(ctx, protocol, 18303, build18303Payload(ctx, state));
-        sendPush(ctx, protocol, 18323, build18323Payload(ctx, db));
-        sendPush(ctx, protocol, 18332, {});
+        fanoutPush(ctx, protocol, 18323, build18323Payload(ctx, db));
+        fanoutPush(ctx, protocol, 18332, {}, { playerIds: [...alertTargets] });
         return fillReply(protocol, 18314, { code: 1, msg: "ok" });
       },
     },
@@ -778,29 +830,31 @@ export function buildSlgHandlers(protocol) {
         const mass = db.masses[idx];
         const pt = hasOwn(db.points, String(mass.pointId)) ? db.points[String(mass.pointId)] : null;
         if (pt && pt.type === 0 && pt.realm !== state.realm) {
-          resetMassTeam(ctx, db, state, brief, mass);
+          const affected = resetMassTeam(ctx, db, state, brief, mass);
           db.masses.splice(idx, 1);
           savePlayer(ctx);
           saveWorldDb(ctx, acc);
           sendPush(ctx, protocol, 18303, build18303Payload(ctx, state));
-          sendPush(ctx, protocol, 18305, { list: getActiveRemovedTroops(db, nowSec(ctx)) });
-          sendPush(ctx, protocol, 18323, build18323Payload(ctx, db));
+          notifyMembers18303(ctx, protocol, affected);
+          fanoutPush(ctx, protocol, 18305, { list: getActiveRemovedTroops(db, nowSec(ctx)) });
+          fanoutPush(ctx, protocol, 18323, build18323Payload(ctx, db));
           return fillReply(protocol, 18315, { code: 0, msg: "敌方主城不可攻占" });
         }
         const aliveMembers = (mass.members || []).filter((m) => m && isPlayerAlive(ctx.store, m.playerId));
         if (pt) {
           resolveCombatOnPoint(ctx, db, state, pt, camp, Math.max(1, aliveMembers.length));
         }
-        resetMassTeam(ctx, db, state, brief, mass);
+        const affected = resetMassTeam(ctx, db, state, brief, mass);
         db.masses.splice(idx, 1);
 
         syncPlayerIndex(ctx, db, state, null);
         savePlayer(ctx);
         saveWorldDb(ctx, acc);
-        sendPush(ctx, protocol, 18302, build18302Payload(db));
+        fanoutPush(ctx, protocol, 18302, build18302Payload(db));
         sendPush(ctx, protocol, 18303, build18303Payload(ctx, state));
-        sendPush(ctx, protocol, 18305, { list: getActiveRemovedTroops(db, nowSec(ctx)) });
-        sendPush(ctx, protocol, 18323, build18323Payload(ctx, db));
+        notifyMembers18303(ctx, protocol, affected);
+        fanoutPush(ctx, protocol, 18305, { list: getActiveRemovedTroops(db, nowSec(ctx)) });
+        fanoutPush(ctx, protocol, 18323, build18323Payload(ctx, db));
         return fillReply(protocol, 18315, { code: 1, msg: "ok" });
       },
     },
@@ -818,14 +872,15 @@ export function buildSlgHandlers(protocol) {
           return fillReply(protocol, 18316, { code: 0, msg: "集结不存在" });
         }
         const mass = db.masses[idx];
-        resetMassTeam(ctx, db, state, brief, mass);
+        const affected = resetMassTeam(ctx, db, state, brief, mass);
         db.masses.splice(idx, 1);
 
         savePlayer(ctx);
         saveWorldDb(ctx, acc);
         sendPush(ctx, protocol, 18303, build18303Payload(ctx, state));
-        sendPush(ctx, protocol, 18305, { list: getActiveRemovedTroops(db, nowSec(ctx)) });
-        sendPush(ctx, protocol, 18323, build18323Payload(ctx, db));
+        notifyMembers18303(ctx, protocol, affected);
+        fanoutPush(ctx, protocol, 18305, { list: getActiveRemovedTroops(db, nowSec(ctx)) });
+        fanoutPush(ctx, protocol, 18323, build18323Payload(ctx, db));
         return fillReply(protocol, 18316, { code: 1, msg: "ok" });
       },
     },
@@ -857,8 +912,8 @@ export function buildSlgHandlers(protocol) {
         savePlayer(ctx);
         saveWorldDb(ctx, acc);
         sendPush(ctx, protocol, 18303, build18303Payload(ctx, state));
-        sendPush(ctx, protocol, 18305, { list: getActiveRemovedTroops(db, nowSec(ctx)) });
-        sendPush(ctx, protocol, 18323, build18323Payload(ctx, db));
+        fanoutPush(ctx, protocol, 18305, { list: getActiveRemovedTroops(db, nowSec(ctx)) });
+        fanoutPush(ctx, protocol, 18323, build18323Payload(ctx, db));
         return fillReply(protocol, 18317, { code: 1, msg: "ok" });
       },
     },
@@ -914,7 +969,12 @@ export function buildSlgHandlers(protocol) {
         savePlayer(ctx);
         saveWorldDb(ctx, acc);
         sendPush(ctx, protocol, 18303, build18303Payload(ctx, state));
-        sendPush(ctx, protocol, 18323, build18323Payload(ctx, db));
+        if (mass.playerId !== brief.id && ctx.hub && typeof ctx.hub.sendToPlayer === "function" && typeof ctx.store?.getPlayer === "function") {
+          const leader = ctx.store.getPlayer(mass.playerId);
+          const lState = leader?.state?.slg?.core?.slg;
+          if (lState) ctx.hub.sendToPlayer(mass.playerId, 18303, build18303Payload({ player: leader, config: ctx.config }, lState));
+        }
+        fanoutPush(ctx, protocol, 18323, build18323Payload(ctx, db));
         return fillReply(protocol, 18318, { code: 1, msg: "ok" });
       },
     },
@@ -1002,16 +1062,16 @@ export function buildSlgHandlers(protocol) {
         }
         savePlayer(ctx);
         saveWorldDb(ctx, acc);
-        sendPush(ctx, protocol, 18305, { list: getActiveRemovedTroops(db, now) });
+        fanoutPush(ctx, protocol, 18305, { list: getActiveRemovedTroops(db, now) });
         return fillReply(protocol, 18322, {});
       },
     },
 
-    // 18323: 集结状态变更快照
+    // 18323: 集结状态变更快照（已接入 hub 多客户端实时 WS 推送扇出）
     {
       id: 18323,
-      status: "partial",
-      note: "返回当前集结状态快照，无多客户端实时 WS 推送扇出",
+      status: "implemented",
+      note: "返回当前集结状态快照，发起/加入/退出/取消/出发/定时到达结算时通过 hub 实时全服广播",
       fn: async (ctx) => {
         const { db } = loadWorldDb(ctx);
         return fillReply(protocol, 18323, build18323Payload(ctx, db));
@@ -1133,7 +1193,7 @@ export function buildSlgHandlers(protocol) {
         pt.remark = remark;
         db.remarksSign = String(toNum(db.remarksSign, 1) + 1);
         saveWorldDb(ctx, acc);
-        sendPush(ctx, protocol, 18327, build18327Payload(db));
+        fanoutPush(ctx, protocol, 18327, build18327Payload(db));
         return fillReply(protocol, 18328, { code: 1, msg: "ok", id, remark });
       },
     },
@@ -1192,11 +1252,11 @@ export function buildSlgHandlers(protocol) {
       },
     },
 
-    // 18332: 集结红点提醒应答
+    // 18332: 集结红点提醒应答（已接入 hub 同阵营/公会多客户端实时 WS 推送扇出）
     {
       id: 18332,
-      status: "partial",
-      note: "本地发起集结(18314)会主动推送本会话，但无跨客户端实时 WS 推送扇出",
+      status: "implemented",
+      note: "发起集结(18314)时通过 hub 向同阵营与公会在线玩家实时推送红点提醒",
       fn: async (ctx) => {
         loadWorldDb(ctx);
         return fillReply(protocol, 18332, {});
@@ -1270,11 +1330,11 @@ export function buildSlgHandlers(protocol) {
       },
     },
 
-    // 18335: 每日战报刷新应答
+    // 18335: 每日战报刷新应答（已接入 slg-core-tick 每日/周定时广播与 hub 推送）
     {
       id: 18335,
-      status: "partial",
-      note: "结算刷新提醒应答，无定时跨服广播与后台调度器",
+      status: "implemented",
+      note: "已接入 slg-core-tick 每日结算重置与周赛季推进调度，通过 hub 全服广播 18335 刷新通知",
       fn: async (ctx) => {
         loadWorldDb(ctx);
         return fillReply(protocol, 18335, {});
@@ -1309,4 +1369,188 @@ export function buildSlgHandlers(protocol) {
   ];
 
   return defs.map((d) => ({ ...d, path: DEFAULT_PATH }));
+}
+
+function saveGlobalDbSafe(store, acc) {
+  if (store && typeof store.saveAccount === "function" && acc) {
+    store.saveAccount(acc);
+  }
+}
+
+/**
+ * 周期调度任务（每 30s）：结算已到达行军队伍、已到期集结，并通过 hub 实时推送。
+ */
+export function runSlgCoreSchedulerTick(tickCtx) {
+  const { store, config, protocol, hub } = tickCtx || {};
+  if (!store || !protocol) return { arrivedMarches: 0, settledRallies: 0 };
+  const tickNow = toNum(tickCtx.nowSec, Math.floor(Date.now() / 1000));
+  const sysCtx = { store, config, protocol, hub, now: tickNow * 1000, serverNow: tickNow };
+  const { acc, db } = loadWorldDb(sysCtx);
+  let dbDirty = false;
+  let arrivedMarches = 0;
+  let settledRallies = 0;
+  let pointsChanged = false;
+  let troopsRemoved = false;
+
+  // 1) 结算已到达的单队行军
+  const candidatePids = new Set();
+  for (const k of Object.keys(db.playerIndex || {})) {
+    const pid = toNum(db.playerIndex[k]?.playerId ?? k, 0);
+    if (pid > 0) candidatePids.add(pid);
+  }
+  if (hub && typeof hub.onlinePlayerIds === "function") {
+    for (const pid of hub.onlinePlayerIds()) {
+      if (pid > 0) candidatePids.add(pid);
+    }
+  }
+  if (typeof store.getPlayer === "function") {
+    for (const pid of candidatePids) {
+      const p = store.getPlayer(pid);
+      const st = p?.state?.slg?.core?.slg;
+      if (!st?.teams) continue;
+      let pDirty = false;
+      for (let c = 1; c <= 3; c++) {
+        const t = st.teams[c];
+        if (!t) continue;
+        if (t.status === 1 && t.massStatus === 0 && toNum(t.statusEndTime, 0) > 0 && tickNow >= toNum(t.statusEndTime, 0)) {
+          if (Number.isFinite(t.targetX) && Number.isFinite(t.targetY)) {
+            t.x = t.targetX;
+            t.y = t.targetY;
+            delete t.targetX;
+            delete t.targetY;
+          }
+          t.status = 0;
+          t.statusEndTime = 0;
+          t.moveList = [];
+          t.lastRecoverAt = tickNow;
+          pDirty = true;
+          arrivedMarches++;
+        }
+      }
+      if (pDirty) {
+        store.savePlayer?.(p);
+        if (hub && typeof hub.sendToPlayer === "function" && protocol.s1toc2.has(18303)) {
+          hub.sendToPlayer(pid, 18303, build18303Payload({ player: p, config }, st));
+        }
+      }
+    }
+  }
+
+  // 2) 结算已到期集结（mass.endTime <= tickNow）
+  if (Array.isArray(db.masses) && db.masses.length > 0 && typeof store.getPlayer === "function") {
+    const remaining = [];
+    for (const mass of db.masses) {
+      if (!mass || toNum(mass.endTime, 0) > tickNow) {
+        if (mass) remaining.push(mass);
+        continue;
+      }
+      const leader = store.getPlayer(mass.playerId);
+      if (!leader) {
+        recordRemovedTroop(db, mass.playerId, mass.camp, tickNow);
+        troopsRemoved = true;
+        settledRallies++;
+        dbDirty = true;
+        continue;
+      }
+      const lCtx = { store, config, protocol, hub, player: leader, now: tickNow * 1000, serverNow: tickNow };
+      const { state: lState } = ensureSlgState(lCtx, db);
+      const lBrief = safePlayerBrief(leader);
+      const pt = hasOwn(db.points, String(mass.pointId)) ? db.points[String(mass.pointId)] : null;
+      if (pt && !(pt.type === 0 && pt.realm !== lState.realm)) {
+        const aliveMembers = (mass.members || []).filter((m) => m && isPlayerAlive(store, m.playerId));
+        resolveCombatOnPoint(lCtx, db, lState, pt, mass.camp, Math.max(1, aliveMembers.length));
+        pointsChanged = true;
+      }
+      const affected = resetMassTeam(lCtx, db, lState, lBrief, mass);
+      syncPlayerIndex(lCtx, db, lState, null);
+      store.savePlayer?.(leader);
+      if (hub && typeof hub.sendToPlayer === "function" && protocol.s1toc2.has(18303)) {
+        hub.sendToPlayer(leader.id, 18303, build18303Payload(lCtx, lState));
+      }
+      notifyMembers18303(lCtx, protocol, affected);
+      settledRallies++;
+      troopsRemoved = true;
+      dbDirty = true;
+    }
+    if (remaining.length !== db.masses.length) {
+      db.masses = remaining;
+      dbDirty = true;
+    }
+  }
+
+  if (dbDirty) saveGlobalDbSafe(store, acc);
+  if (hub && typeof hub.broadcast === "function") {
+    if (pointsChanged && protocol.s1toc2.has(18302)) {
+      hub.broadcast(18302, build18302Payload(db));
+    }
+    if (troopsRemoved && protocol.s1toc2.has(18305)) {
+      hub.broadcast(18305, { list: getActiveRemovedTroops(db, tickNow) });
+    }
+    if ((arrivedMarches > 0 || settledRallies > 0) && protocol.s1toc2.has(18306)) {
+      hub.broadcast(18306, build18306Payload(sysCtx, db, null));
+    }
+    if (settledRallies > 0 && protocol.s1toc2.has(18323)) {
+      hub.broadcast(18323, build18323Payload(sysCtx, db));
+    }
+  }
+  return { arrivedMarches, settledRallies };
+}
+
+/** 每日 00:00 (UTC+8) 结算任务：重置每日积分/XKHJ每日任务并全服广播 18335 与 18423。 */
+export function runSlgCoreDayTick(tickCtx) {
+  const { store, config, protocol, hub, dayKey } = tickCtx || {};
+  if (!store || !protocol) return;
+  const tickNow = toNum(tickCtx.nowSec, Math.floor(Date.now() / 1000));
+  const sysCtx = { store, config, protocol, hub, now: tickNow * 1000, serverNow: tickNow };
+  const { acc, db } = loadWorldDb(sysCtx);
+  db.season.dayKey = dayKey || todayKey(tickNow * 1000);
+  if (db.playerIndex && typeof db.playerIndex === "object") {
+    for (const p of Object.values(db.playerIndex)) {
+      if (p && typeof p === "object") p.dailyScore = 0;
+    }
+  }
+  saveGlobalDbSafe(store, acc);
+  if (typeof store.getPlayer === "function" && hub && typeof hub.onlinePlayerIds === "function") {
+    for (const pid of hub.onlinePlayerIds()) {
+      const p = store.getPlayer(pid);
+      if (!p) continue;
+      let dirty = false;
+      const slg = p.state?.slg?.core?.slg;
+      if (slg && slg.dayKey !== db.season.dayKey) {
+        slg.dayKey = db.season.dayKey;
+        slg.dailyScore = 0;
+        dirty = true;
+      }
+      const xkhj = p.state?.slg?.core?.xkhj;
+      if (xkhj && xkhj.dayKey !== db.season.dayKey) {
+        xkhj.dayKey = db.season.dayKey;
+        xkhj.dailyAidBuyCount = 0;
+        for (const t of Object.values(xkhj.tasks || {})) {
+          if (t && t.reset === 1) {
+            t.value = 0;
+            t.status = 0;
+          }
+        }
+        dirty = true;
+      }
+      if (dirty) store.savePlayer?.(p);
+    }
+  }
+  if (hub && typeof hub.broadcast === "function") {
+    if (protocol.s1toc2.has(18335)) hub.broadcast(18335, {});
+    if (protocol.s1toc2.has(18423)) hub.broadcast(18423, {});
+  }
+}
+
+/** 每周一 00:00 (UTC+8) 调度任务：检查赛季轮换并广播地图与战报刷新通知。 */
+export function runSlgCoreWeekTick(tickCtx) {
+  const { store, config, protocol, hub } = tickCtx || {};
+  if (!store || !protocol) return;
+  const tickNow = toNum(tickCtx.nowSec, Math.floor(Date.now() / 1000));
+  const sysCtx = { store, config, protocol, hub, now: tickNow * 1000, serverNow: tickNow };
+  const { db } = loadWorldDb(sysCtx);
+  if (hub && typeof hub.broadcast === "function") {
+    if (protocol.s1toc2.has(18302)) hub.broadcast(18302, build18302Payload(db));
+    if (protocol.s1toc2.has(18335)) hub.broadcast(18335, {});
+  }
 }

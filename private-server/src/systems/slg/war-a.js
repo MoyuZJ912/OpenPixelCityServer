@@ -29,6 +29,7 @@ import {
   MAX_KING_GUESS_HISTORY,
   isNpcId,
   parsePosInt64,
+  safeStorePlayer,
   isEntryAlive,
   pruneDeletedEntries,
   sanitizeOfficer,
@@ -59,6 +60,7 @@ import {
   syncRealmPlayerRecord,
   nowTs,
 } from "./war-a-state.js";
+import { simulateBattle } from "../battle/engine.js";
 
 function formatRewardPair(items) {
   return (Array.isArray(items) ? items : []).map((g) => ({
@@ -336,8 +338,8 @@ function buildHandlers(deps) {
     },
     {
       id: 21501,
-      status: "partial",
-      note: "realmwar status (persisted state; no automated multi-stage tournament scheduler)",
+      status: "implemented",
+      note: "realmwar status (automated multi-stage tournament scheduler + hub live broadcast)",
       fn: async (ctx) => {
         const { db, state, ts } = loadAll(ctx);
         const baseStage = clampInt(toNum(db.realm.stage, 0), 0, 6);
@@ -410,9 +412,22 @@ function buildHandlers(deps) {
           if (parsePosInt64(opp.id) === brief.id) opp = pickOpp();
         } else {
           opp = pickOpp();
-          const isWin = brief.fc >= toNum(opp.fc, 0) ? 1 : 0;
+          const oppPlayer = safeStorePlayer(ctx.store, opp.id);
           const loop = clampInt(toNum(state.realm.lastLoop, 1), 1, maxLoop);
-          pm = { loop, startTime: ts - 60, oppId: opp.id, isWin };
+          const sim = simulateBattle({
+            player: ctx.player,
+            config: ctx.config,
+            defPlayer: oppPlayer && oppPlayer.state?.core?.heroes?.list?.length ? oppPlayer : undefined,
+            atkFc: brief.fc,
+            enemyFc: Math.max(1000, toNum(opp.fc, 50000)),
+            enemyName: opp.name,
+            enemyId: opp.id,
+            battleType: 21503,
+            maxRounds: 15,
+            seed: (brief.id * 97 + loop * 13 + toNum(opp.id, 1)) >>> 0,
+          });
+          const isWin = sim.win ? 1 : 0;
+          pm = { loop, startTime: ts - 60, oppId: opp.id, isWin, playId: sim.playId };
           if (state.realm.isSign) {
             state.realm.prelimMatch = pm;
             if (!state.realm.prelimRecords.some((r) => r.loop === loop)) {
@@ -742,8 +757,8 @@ function buildHandlers(deps) {
     },
     {
       id: 21523,
-      status: "partial",
-      note: "peak realmwar status (persisted state; no automated multi-stage tournament scheduler)",
+      status: "implemented",
+      note: "peak realmwar status (automated multi-stage scheduler + simulateBattle room settlement + hub broadcast)",
       fn: async (ctx) => {
         const { db, ts } = loadAll(ctx);
         return reply(21523, {
@@ -1199,7 +1214,23 @@ function buildHandlers(deps) {
         const enemyOldRank = getFworldRankOf(db.fworld, enemy.id, ctx.store);
         const enemyOldScore = toNum(enemyDbRow?.score ?? enemy.score, 1000);
 
-        const win = brief.fc >= toNum(enemyDbRow?.fc ?? enemy.fc, 50000);
+        const enemyPlayer = (!enemy.isNpc && !isNpcId(enemy.id)) ? safeStorePlayer(ctx.store, enemy.id) : null;
+        const replayId = toNum(db.fworld.nextReplayId, 3021000) + 1;
+        db.fworld.nextReplayId = replayId;
+        const sim = simulateBattle({
+          player: ctx.player,
+          config: ctx.config,
+          defPlayer: enemyPlayer && enemyPlayer.state?.core?.heroes?.list?.length ? enemyPlayer : undefined,
+          atkFc: brief.fc,
+          enemyFc: Math.max(1000, toNum(enemyDbRow?.fc ?? enemy.fc, 50000)),
+          enemyName: enemyDbRow?.name || enemy.name,
+          enemyId: enemy.id,
+          battleType: 30204,
+          maxRounds: 15,
+          playId: replayId,
+          seed: (replayId * 7919 + brief.id) >>> 0,
+        });
+        const win = sim.win;
         const result = win ? 1 : 0;
         const minPt = Math.max(1, getFworldConst(ctx.config, "b2a3ttle_min_point", 6));
         const maxPt = Math.max(minPt, getFworldConst(ctx.config, "b2a3ttle_max_point", 30));
@@ -1227,9 +1258,7 @@ function buildHandlers(deps) {
         const enemyNowRank = getFworldRankOf(db.fworld, enemy.id, ctx.store);
         const enemyNowScore = toNum(enemyDbRow?.score, enemyOldScore);
 
-        const replayId = toNum(db.fworld.nextReplayId, 3021000) + 1;
-        db.fworld.nextReplayId = replayId;
-        const pack = buildFworldBattlePack(ctx.player, enemyDbRow || enemy, ctx.config, 1, result, ctx.store);
+        const pack = buildFworldBattlePack(ctx.player, enemyDbRow || enemy, ctx.config, 1, result, ctx.store, sim);
 
         fw.lastBattle = {
           isSkip: fw.isSkip,
@@ -1313,6 +1342,33 @@ function buildHandlers(deps) {
             ctx.send(30205, buildFworldRecordsPayload(fw));
           }
         }
+        // Real-time cross-player defense log push to challenged online player via hub
+        if (!enemy.isNpc && !isNpcId(enemy.id) && ctx.hub && typeof ctx.hub.sendToPlayer === "function" && enemy.id !== brief.id) {
+          ctx.hub.sendToPlayer(enemy.id, 30210, reply(30210, {
+            l2o3g_list: [{
+              r2e3sult: logEntry.result,
+              t2i3me: logEntry.time,
+              a2t3k_id: toInt64Str(logEntry.atkId),
+              a2t3k_server_id: toNum(logEntry.atkSrvId, SERVER_ID),
+              a2t3k_name: logEntry.atkName,
+              a2t3k_lev: clampInt(logEntry.atkLev, 1, 500),
+              a2t3k_rank: clampInt(logEntry.atkRank, 0, 32767),
+              a2t3k_score: toNum(logEntry.atkScore, 0),
+              a2t3k_score_change: toNum(logEntry.atkDelta, 0),
+              a2t3k_show: logEntry.atkShow,
+              a2t3k_officer: sanitizeOfficer(ctx.config, logEntry.atkOfficer),
+              d2e3f_id: toInt64Str(logEntry.defId),
+              d2e3f_server_id: toNum(logEntry.defSrvId, SERVER_ID),
+              d2e3f_name: logEntry.defName,
+              d2e3f_lev: clampInt(logEntry.defLev, 1, 500),
+              d2e3f_rank: clampInt(logEntry.defRank, 0, 32767),
+              d2e3f_score: toNum(logEntry.defScore, 0),
+              d2e3f_score_change: toNum(logEntry.defDelta, 0),
+              d2e3f_show: logEntry.defShow,
+              d2e3f_officer: sanitizeOfficer(ctx.config, logEntry.defOfficer),
+            }],
+          }));
+        }
 
         return reply(30204, { c2o3de: 1, m2s3g: win ? "挑战胜利" : "挑战失败" });
       },
@@ -1343,8 +1399,8 @@ function buildHandlers(deps) {
     },
     {
       id: 30207,
-      status: "partial",
-      note: "fworld latest battle settlement (synthesized HP/damage stats, not battle-engine driven)",
+      status: "implemented",
+      note: "fworld latest battle settlement (simulateBattle-driven HP, rounds, and damage stats)",
       fn: async (ctx) => {
         const { state } = loadAll(ctx);
         return reply(30207, buildFworldSettlementPayload(state.fworld));
@@ -1624,8 +1680,8 @@ function buildHandlers(deps) {
     },
     {
       id: 31402,
-      status: "partial",
-      note: "kingwar status & phase timers (persisted state; no automated multi-stage tournament scheduler)",
+      status: "implemented",
+      note: "kingwar status & phase timers (automated multi-stage scheduler + simulateBattle settlement + hub broadcast)",
       fn: async (ctx) => {
         const { db, ts } = loadAll(ctx);
         const activePair = getKingActivePair(db.king);
@@ -2007,9 +2063,170 @@ function buildHandlers(deps) {
   return [...realmHandlers, ...fworldHandlers, ...kingHandlers];
 }
 
+const TOURNAMENT_PHASE_SEC = 600;
+
+function simulateEntityPair(store, config, left, right, battleType, seed) {
+  const leftPlayer = safeStorePlayer(store, left?.id);
+  const rightPlayer = safeStorePlayer(store, right?.id);
+  const sim = simulateBattle({
+    player: leftPlayer || { id: left?.id || 950001, name: left?.name || "选手A", level: left?.level || 50 },
+    config,
+    defPlayer: rightPlayer && rightPlayer.state?.core?.heroes?.list?.length ? rightPlayer : undefined,
+    atkFc: Math.max(1000, toNum(left?.fc, 50000)),
+    enemyFc: Math.max(1000, toNum(right?.fc, 50000)),
+    enemyName: right?.name || "选手B",
+    enemyId: right?.id || 950002,
+    battleType,
+    maxRounds: 15,
+    seed,
+    saveReplay: false,
+  });
+  return sim.win ? left : right;
+}
+
+export function runWarASchedulerTick(tickCtx) {
+  const { store, config, protocol, hub } = tickCtx || {};
+  if (!store || !protocol) return { realmAdvanced: false, peakAdvanced: false, kingAdvanced: false };
+  const ms = toNum(tickCtx.nowMs, Date.now());
+  const ts = toNum(tickCtx.nowSec, Math.floor(ms / 1000));
+  const { acc, db } = loadWarADb(store, ms);
+  let dirty = false;
+  let realmAdvanced = false;
+  let peakAdvanced = false;
+  let kingAdvanced = false;
+
+  // 1) Realmwar automated stage progression
+  if (!db.realm.stageNextAt) {
+    db.realm.stageNextAt = ts + TOURNAMENT_PHASE_SEC;
+    dirty = true;
+  } else if (ts >= toNum(db.realm.stageNextAt, 0)) {
+    db.realm.stage = (toNum(db.realm.stage, 0) + 1) % 7;
+    db.realm.battleStatus = db.realm.stage === 0 ? 1 : (db.realm.battleStatus === 1 ? 2 : 1);
+    db.realm.stageNextAt = ts + TOURNAMENT_PHASE_SEC;
+    db.realm.endTs = ts + TOURNAMENT_PHASE_SEC;
+    if (db.realm.guessMatch && db.realm.battleStatus === 2) {
+      const gm = db.realm.guessMatch;
+      const left = resolveRealmEntity(db.realm, store, gm.leftId, 0);
+      const right = resolveRealmEntity(db.realm, store, gm.rightId, 1);
+      const winner = simulateEntityPair(store, config, left, right, 21505, (ts + toNum(gm.recordId, 1)) >>> 0);
+      gm.winId = winner?.id || left.id;
+      gm.battleStatus = 2;
+      gm.stage = db.realm.stage;
+    }
+    realmAdvanced = true;
+    dirty = true;
+  }
+
+  // 2) Peak Realmwar automated stage progression & simulateBattle room settlement
+  if (!db.realm.peakNextAt) {
+    db.realm.peakNextAt = ts + TOURNAMENT_PHASE_SEC;
+    dirty = true;
+  } else if (ts >= toNum(db.realm.peakNextAt, 0)) {
+    const nextPeakStage = (toNum(db.realm.peakStage, 2) % 6) + 1;
+    db.realm.peakStage = nextPeakStage;
+    db.realm.peakBattleStatus = toNum(db.realm.peakBattleStatus, 1) === 1 ? 2 : 1;
+    db.realm.peakNextAt = ts + TOURNAMENT_PHASE_SEC;
+    for (const r of [1, 2, 3, 4]) {
+      const room = db.realm.peakRooms?.[String(r)];
+      if (!room) continue;
+      const left = resolveRealmEntity(db.realm, store, room.leftId, (r - 1) * 2);
+      const right = resolveRealmEntity(db.realm, store, room.rightId, (r - 1) * 2 + 1);
+      const winner = simulateEntityPair(store, config, left, right, 21524, (ts + r * 31) >>> 0);
+      room.winId = winner?.id || left.id;
+      room.stage = nextPeakStage;
+      room.battleStatus = db.realm.peakBattleStatus;
+      room.startTime = ts;
+      const winZone = clampInt(toNum(winner?.realm, r), 1, 4);
+      db.realm.peakZonePoints[String(winZone)] = toNum(db.realm.peakZonePoints[String(winZone)], 0) + 10;
+    }
+    peakAdvanced = true;
+    dirty = true;
+  }
+
+  // 3) Kingwar automated phase progression & simulateBattle active pair settlement
+  if (ts >= toNum(db.king.battleStatusEndTime, 0)) {
+    const pair = getKingActivePair(db.king);
+    const left = resolveKingFighter(db.king, store, pair.leftId, 0);
+    const right = resolveKingFighter(db.king, store, pair.rightId, 1);
+    const winner = simulateEntityPair(store, config, left, right, 31406, (ts + toNum(pair.recordId, 1)) >>> 0);
+    pair.winId = winner?.id || left.id;
+    pair.stage = (toNum(pair.stage, 3) % 4) + 1;
+    db.king.nextRecordId = toNum(db.king.nextRecordId, 3141000) + 1;
+    pair.recordId = db.king.nextRecordId;
+    db.king.battleStatus = (toNum(db.king.battleStatus, 1) % 5) + 1;
+    db.king.battleStatusEndTime = ts + 300;
+    db.king.overTime = Math.max(ts + 3600, toNum(db.king.overTime, ts + DAY_SEC * 3));
+    kingAdvanced = true;
+    dirty = true;
+  }
+
+  if (dirty) saveGlobalDb(store, acc);
+  if (hub) {
+    if (realmAdvanced && protocol.s1toc2.has(21501)) {
+      if (typeof hub.onlinePlayerIds === "function" && typeof hub.sendToPlayer === "function" && typeof store.getPlayer === "function") {
+        for (const pid of hub.onlinePlayerIds()) {
+          const p = store.getPlayer(pid);
+          const rSt = p?.state?.slg?.warA?.realm;
+          const baseStage = clampInt(toNum(db.realm.stage, 0), 0, 6);
+          hub.sendToPlayer(pid, 21501, fillReply(protocol, 21501, {
+            i2s3_sign: rSt?.isSign ? 1 : 0,
+            r2e3alm: clampInt(toNum(rSt?.realm, 1), 1, 4),
+            s2t3atus: clampInt(toNum(db.realm.status, 1), 0, 1),
+            s2t3age: rSt?.isSign ? Math.max(1, baseStage) : baseStage,
+            b2a3ttle_status: clampInt(toNum(db.realm.battleStatus, 1), 1, 2),
+            e2n3d_time: Math.max(ts + 3600, toNum(db.realm.endTs, ts + DAY_SEC)),
+            s2h3ow_time: toNum(db.realm.nextTs, ts + DAY_SEC * 7),
+          }));
+        }
+      } else if (typeof hub.broadcast === "function") {
+        hub.broadcast(21501, fillReply(protocol, 21501, {
+          s2t3atus: clampInt(toNum(db.realm.status, 1), 0, 1),
+          s2t3age: clampInt(toNum(db.realm.stage, 0), 0, 6),
+          b2a3ttle_status: clampInt(toNum(db.realm.battleStatus, 1), 1, 2),
+          e2n3d_time: Math.max(ts + 3600, toNum(db.realm.endTs, ts + DAY_SEC)),
+          s2h3ow_time: toNum(db.realm.nextTs, ts + DAY_SEC * 7),
+        }));
+      }
+    }
+    if (peakAdvanced && protocol.s1toc2.has(21523) && typeof hub.broadcast === "function") {
+      hub.broadcast(21523, fillReply(protocol, 21523, {
+        s2t3atus: clampInt(toNum(db.realm.peakStatus, 1), 0, 1),
+        s2t3age: clampInt(toNum(db.realm.peakStage, 2), 0, 6),
+        b2a3ttle_status: clampInt(toNum(db.realm.peakBattleStatus, 1), 1, 3),
+        e2n3d_time: Math.max(ts + 3600, toNum(db.realm.endTs, ts + DAY_SEC)),
+        s2h3ow_time: toNum(db.realm.nextTs, ts + DAY_SEC * 7),
+        r2o3om: clampInt(toNum(db.realm.peakRoom, 1), 1, 4),
+      }));
+    }
+    if (kingAdvanced && protocol.s1toc2.has(31402) && typeof hub.broadcast === "function") {
+      const pair = getKingActivePair(db.king);
+      hub.broadcast(31402, fillReply(protocol, 31402, {
+        is_open_kf: toNum(db.king.isOpenKf, 1),
+        s2t3atus: clampInt(toNum(db.king.status, 1), 0, 2),
+        s2t3age: pair.stage,
+        b2a3ttle_status: clampInt(toNum(db.king.battleStatus, 1), 0, 5),
+        b2a3ttle_status_end_time: Math.max(ts + 300, toNum(db.king.battleStatusEndTime, ts + 300)),
+        o2v3er_time: Math.max(ts + 3600, toNum(db.king.overTime, ts + DAY_SEC * 3)),
+      }));
+    }
+  }
+  return { realmAdvanced, peakAdvanced, kingAdvanced };
+}
+
 export default {
   async register(dispatch, deps) {
     const defs = buildHandlers(deps);
     registerHandlers(dispatch, deps.protocol, defs, WAR_A_PATH);
+    if (deps?.scheduler && typeof deps.scheduler.registerJob === "function") {
+      deps.scheduler.registerJob("slg-war-a-tick", {
+        intervalMs: 30000,
+        run: (tickCtx) => runWarASchedulerTick({ ...tickCtx, protocol: deps.protocol }),
+        onDay: (tickCtx) => runWarASchedulerTick({ ...tickCtx, protocol: deps.protocol }),
+        onWeek: (tickCtx) => {
+          loadWarADb(tickCtx.store, tickCtx.nowMs);
+          return runWarASchedulerTick({ ...tickCtx, protocol: deps.protocol });
+        },
+      });
+    }
   },
 };

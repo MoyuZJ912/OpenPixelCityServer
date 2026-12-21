@@ -10,6 +10,8 @@ import { loadProtocol, encodeFields, decodeFields } from "../../src/codec/index.
 import { loadConfigs } from "../../src/config/index.js";
 import { createStore } from "../../src/storage/index.js";
 import { createDispatcher } from "../../src/systems/dispatch.js";
+import { createSessionHub } from "../../src/ws/hub.js";
+import { createScheduler } from "../../src/systems/scheduler.js";
 import actExtraA from "../../src/systems/activities/act-extra-a.js";
 import { toNum, todayKey } from "../../src/systems/ext-helpers.js";
 import {
@@ -40,7 +42,7 @@ const EXPECTED_IDS = [
   23807, 23808, 23811, 23812, 23815, 23816, 23817, 23820, 23821, 23822,
 ];
 
-const PARTIAL_IDS = new Set([18204, 18207, 18215, 18216, 23815, 23816, 23817, 32318]);
+const PARTIAL_IDS = new Set([18215, 18216, 23815, 23816, 23817, 32318]);
 
 function makeSampleCs(fields) {
   const out = {};
@@ -57,8 +59,10 @@ function makeHarness(dataDir, protocol, config) {
   const logs = [];
   const log = (m) => logs.push(String(m));
   const store = createStore({ dataDir, log });
-  const dispatch = createDispatcher({ protocol, store, config, log });
-  return { logs, log, store, dispatch };
+  const hub = createSessionHub({ protocol, store, log });
+  const scheduler = createScheduler({ log, ctx: { store, config, protocol, hub } });
+  const dispatch = createDispatcher({ protocol, store, config, hub, scheduler, log });
+  return { logs, log, store, hub, scheduler, dispatch };
 }
 
 function makeSession(protocol, account, player) {
@@ -95,8 +99,8 @@ test("systems/activities/act-extra-a: 55 protocols registration, round-trip, sta
     try { fs.rmSync(dataDir, { recursive: true, force: true }); } catch { /* ignore */ }
   });
 
-  const { log, store, dispatch } = makeHarness(dataDir, protocol, config);
-  const count = await actExtraA.register(dispatch, { protocol, store, config, log });
+  const { log, store, hub, scheduler, dispatch } = makeHarness(dataDir, protocol, config);
+  const count = await actExtraA.register(dispatch, { protocol, store, config, hub, scheduler, log });
 
   await t.test("registration count, path, and honest status distribution", () => {
     assert.equal(count, 55);
@@ -115,8 +119,9 @@ test("systems/activities/act-extra-a: 55 protocols registration, round-trip, sta
         impl++;
       }
     }
-    assert.equal(impl, 47);
-    assert.equal(partial, 8);
+    assert.equal(impl, 49);
+    assert.equal(partial, 6);
+    assert.ok(scheduler.listJobs().includes("act-extra-a:yytx-daily-reset"));
   });
 
   await t.test("full 55-ID C->S and S->C codec round-trip with zero handler errors", async () => {
@@ -430,7 +435,15 @@ test("systems/activities/act-extra-a: 55 protocols registration, round-trip, sta
       aid_list: [],
     });
     assert.equal(atk.decoded.code, 1);
-    assert.ok(atk.pushes.some((p) => p.id === 18208 && p.decoded.result === 1));
+    const push18208 = atk.pushes.find((p) => p.id === 18208);
+    assert.ok(push18208 && push18208.decoded.result === 1, "expected 18208 victory push");
+    assert.ok(push18208.decoded.objects.length === 2, "expected 2 battle sides in 18208 objects");
+    assert.ok(push18208.decoded.objects[0].h2e3ros.length >= 1, "expected attacker heroes in 18208");
+    assert.ok(push18208.decoded.objects[1].h2e3ros.length >= 1, "expected defender units in 18208");
+    assert.ok(push18208.decoded.p_stat.length >= 2, "expected p_stat entries in 18208");
+    assert.ok(push18208.decoded.round_end >= 1 && push18208.decoded.round_max >= 1, "expected real round counts");
+    const atkReplayId = toNum(push18208.decoded.replay_id, 0);
+    assert.ok(mainPlayer.state.miscExt?.battle?.replays?.[String(atkReplayId)], "expected saved replay for 18204");
     assert.ok(atk.pushes.some((p) => p.id === 18201));
     assert.ok(atk.pushes.some((p) => p.id === 18202 && p.decoded.enemy_list.length === 2));
     assert.ok(atk.pushes.some((p) => p.id === 18217));
@@ -454,7 +467,13 @@ test("systems/activities/act-extra-a: 55 protocols registration, round-trip, sta
     assert.equal((await s1.call(dispatch, 18207, { index: 9999, player_id: "0~0", is_skip: 1, aid_list: [] })).decoded.code, 0);
     const rev = await s1.call(dispatch, 18207, { index: logIdx, player_id: pLogs.list[0].player_id, is_skip: 1, aid_list: [] });
     assert.equal(rev.decoded.code, 1);
-    assert.ok(rev.pushes.some((p) => p.id === 18208));
+    const rev18208 = rev.pushes.find((p) => p.id === 18208);
+    assert.ok(rev18208, "expected 18208 push on revenge");
+    assert.ok(rev18208.decoded.objects[0].h2e3ros.length >= 1, "expected attacker heroes in revenge 18208");
+    assert.ok(rev18208.decoded.p_stat.length >= 2, "expected p_stat in revenge 18208");
+    const revReplayId = toNum(rev18208.decoded.replay_id, 0);
+    assert.notEqual(revReplayId, atkReplayId, "expected unique replay_id for revenge");
+    assert.ok(mainPlayer.state.miscExt?.battle?.replays?.[String(revReplayId)], "expected saved replay for 18207");
 
     // Fight remaining 2 enemies + 2 more revenges = 30 total energy spent -> task 101 unlocked
     const remEnemies = (await s1.call(dispatch, 18202)).decoded.enemy_list;
@@ -531,6 +550,24 @@ test("systems/activities/act-extra-a: 55 protocols registration, round-trip, sta
     assert.equal(members.length, 2);
     assert.ok((await s2.call(dispatch, 18205)).decoded.list.length >= 1, "guildmate should see shared guild logs");
     assert.equal(todayKey(Date.now()), mainPlayer.state.activities.extraA.yytx.dayKey);
+
+    // Scheduler daily reset updates online player and pushes 18201
+    const yytxBackup = structuredClone(mainPlayer.state.activities.extraA.yytx);
+    hub.attach(s1.session);
+    s1.sent.length = 0;
+    const futureMs = Date.now() + 86400 * 1000;
+    mainPlayer.state.activities.extraA.yytx.dailyScore = 999;
+    mainPlayer.state.activities.extraA.yytx.energySpentDaily = 30;
+    await scheduler.runTick(futureMs);
+    assert.equal(mainPlayer.state.activities.extraA.yytx.dailyScore, 0);
+    assert.equal(mainPlayer.state.activities.extraA.yytx.energySpentDaily, 0);
+    assert.equal(mainPlayer.state.activities.extraA.yytx.giftBought["1"], undefined);
+    assert.equal(mainPlayer.state.activities.extraA.yytx.dayKey, todayKey(futureMs));
+    assert.ok(s1.sent.some((m) => m.id === 18201), "expected scheduler to push 18201 to online player");
+    hub.detach(s1.session);
+    // Restore today's snapshot for restart persistence assertion
+    mainPlayer.state.activities.extraA.yytx = yytxBackup;
+    store.savePlayer(mainPlayer);
   });
 
   await t.test("restart persistence via fresh store + dispatcher", async () => {

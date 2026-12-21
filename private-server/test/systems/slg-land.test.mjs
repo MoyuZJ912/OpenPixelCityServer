@@ -18,6 +18,8 @@ import {
 import { loadConfigs } from "../../src/config/index.js";
 import { createStore } from "../../src/storage/index.js";
 import { createDispatcher } from "../../src/systems/dispatch.js";
+import { createSessionHub } from "../../src/ws/hub.js";
+import { createScheduler } from "../../src/systems/scheduler.js";
 import {
   ensureCore,
   addBagItem,
@@ -70,9 +72,11 @@ function makeTempDir(t) {
 
 async function openEnv(dataDir, config = realConfig) {
   const store = createStore({ dataDir, log: () => {} });
-  const dispatch = createDispatcher({ protocol, store, config, log: () => {} });
-  const { registered } = await land.register(dispatch, { protocol, store, config, log: () => {} });
-  return { store, dispatch, registered };
+  const hub = createSessionHub({ protocol, store, log: () => {} });
+  const scheduler = createScheduler({ tickMs: 30000, log: () => {}, ctx: { store, config, protocol, hub } });
+  const dispatch = createDispatcher({ protocol, store, config, hub, scheduler, log: () => {} });
+  const { registered } = await land.register(dispatch, { protocol, store, config, hub, scheduler, log: () => {} });
+  return { store, hub, scheduler, dispatch, registered };
 }
 
 function makePlayer(env, uid, name, level = 55, fc = 250000) {
@@ -694,6 +698,8 @@ test("jxjz full run, exploits closed, battle stats 31714, guild members, and ide
   assert.equal((await callProto(env, account, player, 31730, { mut_num: 1 })).data.c2o3de, 0);
 
   // Dan reward claim: fails without honour, succeeds and idempotent when honour >= 1000
+  player.state.slg.land.jxjz.stageHonour = 0;
+  env.store.savePlayer(player);
   assert.equal((await callProto(env, account, player, 31719, { s2t3ep: 12 })).data.c2o3de, 0);
   player.state.slg.land.jxjz.stageHonour = 1200;
   env.store.savePlayer(player);
@@ -763,4 +769,55 @@ test("full state persistence across store/dispatcher restart", async (t) => {
   assert.equal(jx.r2a3ce, 1);
   const jxT = (await callProto(env2, acc2, p2, 31722)).data;
   assert.ok(jxT.p2r3ogress_list.find((g) => g.g2r3oup === 101).g2a3in_list.some((x) => x.i2d === 1));
+});
+
+test("hub live granary pushes, scheduler cart arrival 31900, and simulateBattle-driven hilltop 31804", async (t) => {
+  const dir = makeTempDir(t);
+  const env = await openEnv(dir);
+  assert.ok(env.scheduler.listJobs().includes("slg-land-tick"), "slg-land-tick job must be registered");
+
+  const a = makePlayer(env, "u_gl_a", "CartOwner", 60, 260000);
+  const b = makePlayer(env, "u_gl_b", "Raider", 60, 260000);
+  const receivedA = [];
+  env.hub.attach({
+    sid: "glA",
+    account: a.account,
+    player: a.player,
+    ws: { readyState: 1 },
+    send: (rid, payload) => {
+      const scFields = protocol.s1toc2.get(rid);
+      assert.ok(scFields);
+      const decoded = decodeFields(scFields, parseSCFrame(buildSCFrame(rid, encodeFields(scFields, payload))).codec);
+      receivedA.push({ id: rid, data: decoded });
+    },
+  });
+
+  // A starts granary cart (31903), B disturbs A's cart (31904) -> A gets live 31910 + 31905 via hub
+  assert.equal((await callProto(env, a.account, a.player, 31903)).data.c2o3de, 1);
+  receivedA.length = 0;
+  const dist = await callProto(env, b.account, b.player, 31904, {
+    i2d: `0~${a.player.id}`,
+    s2e3rver_id: 1,
+    t2y3pe: 1,
+  });
+  assert.equal(dist.data.c2o3de, 1);
+  assert.ok(receivedA.some((p) => p.id === 31910 && p.data.s2e3curity < 100), "cart owner must receive live 31910 security update");
+  assert.ok(receivedA.some((p) => p.id === 31905 && p.data.t2y3pe === 1 && p.data.i2n3teract_list.length === 1), "cart owner must receive live 31905 interact log");
+
+  // Scheduler settles arrived cart and pushes live 31900 with state=2
+  receivedA.length = 0;
+  const sysAcc = env.store.getAccount("__xk_slg_land_system__");
+  const arriveTime = sysAcc.slgLandDb.granary.carts[String(a.player.id)].arriveTime;
+  await env.scheduler.runTick((arriveTime + 10) * 1000);
+  const arrivedPush = receivedA.find((p) => p.id === 31900);
+  assert.ok(arrivedPush && arrivedPush.data.s2t3ate === 2, "cart owner must receive live 31900 state=2 on arrival");
+
+  // Hilltop challenge (31803) drives 31804 via simulateBattle()
+  const ht = await callProto(env, a.account, a.player, 31803, { r2a3nk: 1, p2l3ayer_id: "0~930001", e2n3emy_name: "星穹守望" });
+  assert.equal(ht.data.c2o3de, 1);
+  const p31804 = ht.pushes.find((p) => p.id === 31804);
+  assert.ok(p31804, "31803 must push 31804");
+  assert.ok(p31804.data.r2o3und_end >= 1, "31804 must have simulated round_end");
+  assert.ok(p31804.data.o2b3jects.length === 2 && p31804.data.o2b3jects[0].h2e3ros.length >= 1, "31804 must contain simulated heroes");
+  assert.ok(p31804.data.p2_3stat.length >= 2, "31804 must contain simulated unit stats");
 });

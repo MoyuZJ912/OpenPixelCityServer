@@ -16,6 +16,8 @@ import {
 import { loadConfigs } from "../../src/config/index.js";
 import { createStore } from "../../src/storage/index.js";
 import { createDispatcher, defaultForFields } from "../../src/systems/dispatch.js";
+import { createSessionHub } from "../../src/ws/hub.js";
+import { createScheduler } from "../../src/systems/scheduler.js";
 import { addBagItem, addCurrency, bagCount, ensureCore, getCurrency } from "../../src/systems/core/state.js";
 import army from "../../src/systems/guildwar/army.js";
 
@@ -45,11 +47,13 @@ function makeTempDir(t) {
   return dir;
 }
 
-async function openEnv(dataDir) {
+async function openEnv(dataDir, opts = {}) {
   const store = createStore({ dataDir, log: () => {} });
-  const dispatch = createDispatcher({ protocol, store, config, log: () => {} });
-  const registered = await army.register(dispatch, { protocol, store, config, log: () => {} });
-  return { store, dispatch, registered };
+  const hub = opts.hub || createSessionHub({ protocol, store, log: () => {} });
+  const scheduler = opts.scheduler || createScheduler({ log: () => {}, ctx: { store, config, protocol, hub } });
+  const dispatch = createDispatcher({ protocol, store, config, hub, scheduler, log: () => {} });
+  const registered = await army.register(dispatch, { protocol, store, config, hub, scheduler, log: () => {} });
+  return { store, hub, scheduler, dispatch, registered };
 }
 
 function seedSocialGuild(store, p1, p2) {
@@ -179,9 +183,9 @@ test("army.register covers 77 manifest + 32 added 153xx IDs (109 total) with zer
     if (meta.status === "implemented") implCount++;
     else partialCount++;
   }
-  assert.equal(implCount, 108, `expected 108 implemented handlers, got ${implCount}`);
-  assert.equal(partialCount, 1, `expected only 15369 partial, got ${partialCount}`);
-  assert.equal(env.dispatch.metas.get(15369).status, "partial");
+  assert.equal(implCount, 109, `expected 109 implemented handlers, got ${implCount}`);
+  assert.equal(partialCount, 0, `expected 0 partial handlers, got ${partialCount}`);
+  assert.equal(env.dispatch.metas.get(15369).status, "implemented");
 });
 
 test("full stateful round-trip across all 109 army IDs + edge cases + restart persistence", async (t) => {
@@ -636,4 +640,122 @@ test("removed player IDs, ms lastLoginAt conversion, and guild leave detection (
   const leaveReply = (await call(env, c1, 15369)).find((m) => m.id === 15369).decoded;
   assert.ok(leaveReply.t2i3me > 0, "15369 should record departure time when guild disappears");
   assert.equal(leaveReply.t2y3pe, 1);
+});
+
+test("hub real-time pushes, simulateBattle integration, 15369 live watcher, and scheduler jobs", async (t) => {
+  const dir = makeTempDir(t);
+  const env = await openEnv(dir);
+  assert.ok(env.scheduler.listJobs().includes("army-daily-weekly-reset"), "army scheduler job must be registered");
+
+  env.store.getOrCreateAccount("h1", { channel: "local" });
+  env.store.getOrCreateAccount("h2", { channel: "local" });
+  const p1 = env.store.createPlayer("h1", { name: "推送队长", sex: 1 });
+  const p2 = env.store.createPlayer("h2", { name: "推送队员", sex: 0 });
+  p1.level = 60;
+  p2.level = 45;
+  {
+    const c1 = ensureCore(p1, config).core;
+    const c2 = ensureCore(p2, config).core;
+    c1.f2c = 50000;
+    c2.f2c = 15000;
+    addCurrency(c1, "g2o3ld", 10000);
+    addCurrency(c2, "g2o3ld", 10000);
+  }
+  env.store.savePlayer(p1);
+  env.store.savePlayer(p2);
+  seedSocialGuild(env.store, p1, p2);
+
+  const s1 = makeClient(env.store, p1);
+  const s2 = makeClient(env.store, p2);
+  env.hub.attach(s1);
+  env.hub.attach(s2);
+
+  const s2Pushes = [];
+  const origS2Send = s2.send.bind(s2);
+  s2.send = (id, data) => {
+    validateSent([{ id, data }]);
+    s2Pushes.push({ id, data });
+    origS2Send(id, data);
+  };
+
+  // Bargain slash (13201) -> pushes 13200 to guildmate s2
+  const bShop = (await call(env, s1, 13204)).find((m) => m.id === 13204).decoded.shop_id;
+  await call(env, s1, 13201, { shop_id: bShop });
+  assert.ok(s2Pushes.some((m) => m.id === 13200), "expected live 13200 push on bargain slash");
+
+  // Guild mail (15334) -> pushes 15322 to guildmate s2
+  s2Pushes.length = 0;
+  await call(env, s1, 15334, { t2i3tle: "通知", c2o3ntent: "实时测试" });
+  assert.ok(s2Pushes.some((m) => m.id === 15322 && m.data.c2o3unt >= 2), "expected live 15322 push on guild mail");
+
+  // Dungeon challenge (15361) -> pushes 15360 to guildmate s2 + saves simulateBattle replay
+  s2Pushes.length = 0;
+  await call(env, s1, 15361, { i2d: 1 });
+  assert.ok(s2Pushes.some((m) => m.id === 15360), "expected live 15360 push on dungeon hit");
+  const p1AfterDgn = env.store.getPlayer(p1.id);
+  assert.ok(Object.keys(p1AfterDgn.state.miscExt?.battle?.replays || {}).length >= 1, "expected dungeon replay saved");
+
+  // Boss season challenge (15383) -> real simulateBattle o2b3jects/p2_3stat + live 15381 push
+  await call(env, s1, 15380);
+  await call(env, s2, 15380);
+  s2Pushes.length = 0;
+  const bossMsgs = await call(env, s1, 15383, { b2o3ss_id: 1 });
+  const bossPush = bossMsgs.find((m) => m.id === 15386)?.decoded;
+  assert.ok(bossPush.o2b3jects.length === 2, "15386 must include 2 battle objects");
+  assert.ok(bossPush.o2b3jects[0].h2e3ros.length >= 1, "15386 must include real attacker heroes");
+  assert.equal(bossPush.o2b3jects[1].h2e3ros[0].b2o3ss, 1, "15386 enemy[0] must be marked boss");
+  assert.ok(bossPush.p2_3stat.length >= 2, "15386 must include real p2_3stat entries");
+  assert.ok(s2Pushes.some((m) => m.id === 15381), "expected live 15381 guild rank push");
+
+  // Snatch PvP (15385) -> real simulateBattle + defender receives live 15388 push
+  s2Pushes.length = 0;
+  const snatchMsgs = await call(env, s1, 15385, { p2l3ayer_id: p2.id });
+  const snatchPush = snatchMsgs.find((m) => m.id === 15387)?.decoded;
+  assert.ok(snatchPush.o2b3jects[0].h2e3ros.length >= 1 && snatchPush.o2b3jects[1].h2e3ros.length >= 1);
+  assert.ok(snatchPush.p2_3stat.length >= 2);
+  assert.ok(s2Pushes.some((m) => m.id === 15388), "expected defender live 15388 snatch log push");
+
+  // Escort signup & attack robber push 15421 / 15422
+  s2Pushes.length = 0;
+  await call(env, s1, 15424);
+  assert.ok(s2Pushes.some((m) => m.id === 15421), "expected live 15421 push on escort signup");
+  s2Pushes.length = 0;
+  await call(env, s1, 15428);
+  assert.ok(s2Pushes.some((m) => m.id === 15422), "expected live 15422 push on robber attack");
+
+  // City war enter/move/attack/occupy push 15654 / 15653 / 15674 / 15679
+  await call(env, s2, 15656);
+  s2Pushes.length = 0;
+  await call(env, s1, 15656);
+  assert.ok(s2Pushes.some((m) => m.id === 15654), "expected live 15654 push on enter city war");
+  s2Pushes.length = 0;
+  await call(env, s1, 15660, { t2a3r_id: p2.id });
+  assert.ok(s2Pushes.some((m) => m.id === 15653), "expected live 15653 defender log push");
+  s2Pushes.length = 0;
+  await call(env, s1, 15662, { p2o3s: 1 });
+  assert.ok(s2Pushes.some((m) => m.id === 15674), "expected live 15674 point push");
+  assert.ok(s2Pushes.some((m) => m.id === 15679), "expected live 15679 guild rank push");
+
+  // Live 15369 push via scheduler watcher when player is kicked/leaves social guild
+  await call(env, s2, 13002); // record lastKnownGuildId=1
+  const socialAcc = env.store.getAccount("__xk_social_system__");
+  socialAcc.xkSocialDb.guilds[1].members = socialAcc.xkSocialDb.guilds[1].members.filter((m) => m && m.playerId !== p2.id);
+  env.store.saveAccount(socialAcc);
+  const p2Live = env.store.getPlayer(p2.id);
+  p2Live.state.social.guildId = 0;
+  env.store.savePlayer(p2Live);
+  s2Pushes.length = 0;
+  await env.scheduler.runTick(Date.now());
+  const push15369 = s2Pushes.find((m) => m.id === 15369);
+  assert.ok(push15369, "expected live 15369 push from scheduler watcher on guild kick/leave");
+  assert.equal(push15369.data.t2y3pe, 1);
+
+  // Trigger daily reset & weekly settlement directly on scheduler jobs
+  const futureDayMs = Date.now() + 8 * 86400 * 1000;
+  s2Pushes.length = 0;
+  await env.scheduler.runTick(futureDayMs);
+  assert.ok(s2Pushes.some((m) => m.id === 13204), "expected 13204 broadcast on daily reset");
+  const armyAcc = env.store.getAccount("__xk_army_ext_system__");
+  assert.ok(armyAcc.armyExtDb.bossSeason.lastSettlement, "expected bossSeason lastSettlement recorded on weekly reset");
+  assert.ok(armyAcc.armyExtDb.bossSeason.seasonId >= 2, "expected bossSeason seasonId incremented");
 });

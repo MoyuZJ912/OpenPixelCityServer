@@ -26,13 +26,17 @@ import {
   getRaceConst,
   getRacePointCfg,
   getRaceDanCfg,
+  resolveValidDanStep,
   stepForStar,
+  getArenaCfg,
   getArenaConst,
+  getBossCfg,
   getBossConst,
   getBossRewardCfg,
+  getBossNameCfg,
   parseRaceGoods,
   buildPlayerHeroes,
-  buildNpcHeroes,
+  toEngineHeroes,
   playerPowerOf,
   currentSeasonBounds,
   loadGwDb,
@@ -46,10 +50,9 @@ import {
   ensureArenaWeek,
   ensureArenaMatchRecords,
   computeOdds,
-  buildBattleObjects,
-  buildBattleStats,
   getMemberArenaList,
 } from "./gwar-state.js";
+import { simulateBattle } from "../battle/engine.js";
 
 const DEFAULT_PATH = "systems/guildwar/gwar.js";
 const MAX_BOSS_LOGS = 10;
@@ -198,9 +201,10 @@ function buildBossRankingList(ctx, db, myRec) {
       });
     }
   }
-  void ctx;
+  const limit = Math.max(1, getBossConst(ctx?.config, "guild_rank_num", 30));
   return [...map.values()]
     .sort((a, b) => b.s2c3ore - a.s2c3ore || b.id - a.id)
+    .slice(0, limit)
     .map((item, idx) => ({
       r2a3nk: idx + 1,
       g2u3ild_id: item.g2u3ild_id,
@@ -506,11 +510,29 @@ export async function register(dispatch, deps = {}) {
         const brief = safePlayerBrief(ctx.player);
         const heroes = buildPlayerHeroes(ctx.player, ctx.config);
         const fc = playerPowerOf(ctx.player, ctx.config);
+        const bossId = clampInt(db.boss.bossId, 1, 8);
+        const bossName = getBossNameCfg(ctx.config, bossId)?.s2h3ow_name || "公会首领";
+        const roundMax = Math.max(1, getBossConst(ctx.config, "round", 5));
+        const replayId = allocReplayId(db);
+        const sim = simulateBattle({
+          player: ctx.player,
+          config: ctx.config,
+          atkHeroes: toEngineHeroes(heroes),
+          atkFc: fc,
+          enemyId: 300010 + bossId,
+          enemyFc: Math.max(5000, Math.round(fc * 1.15)),
+          monId: 300010 + bossId,
+          enemyName: bossName,
+          isBoss: true,
+          maxRounds: roundMax,
+          seed: replayId * 31 + brief.id + st.boss.times * 97,
+          playId: replayId,
+          battleType: 2,
+        });
         const variance = 0.92 + (((st.boss.times * 29 + bounds.sec + brief.id) % 19) / 100);
-        const hurt = Math.max(120000, Math.round(fc * 45 * variance));
+        const hurt = Math.max(120000, Math.round(sim.totalDamageDealt > 0 ? sim.totalDamageDealt * 30 : fc * 45 * variance));
         const prevTop = st.boss.hits.length > 0 ? Math.max(...st.boss.hits) : 0;
         const isTop = hurt > prevTop ? 1 : 0;
-        const replayId = allocReplayId(db);
 
         st.boss.times += 1;
         const cleanHits = st.boss.hits.map((v) => Math.max(0, toNum(v, 0)));
@@ -521,7 +543,7 @@ export async function register(dispatch, deps = {}) {
         st.boss.hits = cleanHits;
         st.boss.myScore = cleanHits.slice(0, topCount).reduce((s, v) => s + v, 0);
         st.boss.logs.unshift({
-          recordId: replayId,
+          recordId: sim.playId,
           hurt,
           sec: bounds.sec,
           heroes: heroes.map((h) => ({
@@ -550,6 +572,7 @@ export async function register(dispatch, deps = {}) {
           0,
         );
 
+        const maxMatchLogs = Math.max(1, getBossConst(ctx.config, "match_log_num", 10));
         db.boss.matchLogs.unshift({
           guildId: guildRec.id,
           name: guildRec.name,
@@ -565,35 +588,51 @@ export async function register(dispatch, deps = {}) {
           startSec: bounds.startSec,
           stopSec: bounds.endSec,
         });
-        if (db.boss.matchLogs.length > 20) db.boss.matchLogs.length = 20;
+        if (db.boss.matchLogs.length > maxMatchLogs) db.boss.matchLogs.length = maxMatchLogs;
 
-        const hitAwards = [{ id: 10, num: 100 }];
-        grantItems(ctx, hitAwards);
+        const dailyAwardTimes = Math.max(1, getBossConst(ctx.config, "daily_award_times", 2));
+        const hitAwards = st.boss.times <= dailyAwardTimes ? [{ id: 10, num: 100 }] : [];
+        if (hitAwards.length > 0) grantItems(ctx, hitAwards);
 
         saveGlobalDb(ctx.store, acc);
         savePlayer(ctx);
 
         if (protocol.s1toc2.has(15410) && typeof ctx.send === "function") {
-          const bossId = clampInt(db.boss.bossId, 1, 8);
-          const bossHeroes = buildNpcHeroes(ctx.config, 100 + bossId, 50, Math.round(fc * 1.2)).slice(0, 1);
           const pushPayload = fillReply(protocol, 15410, {
-            r2e3sult: 1,
+            r2e3sult: sim.resultCode,
             h2u3rt: toInt64Str(hurt),
             i2s3_top: isTop,
-            r2e3play_id: toInt64Str(replayId),
-            o2b3jects: buildBattleObjects(
-              { id: brief.id, name: brief.name, sex: brief.sex },
-              heroes,
-              { id: 300010 + bossId, name: "公会首领" },
-              bossHeroes,
-              true,
-            ),
-            p2_3stat: buildBattleStats(heroes, bossHeroes, 1),
+            r2e3play_id: toInt64Str(sim.playId),
+            o2b3jects: sim.o2b3jects,
+            p2_3stat: sim.p2_3stat,
             a2w3ards: hitAwards.map((a) => ({ g2o3ods_id: a.id, n2u3m: String(a.num) })),
-            round_end: getBossConst(ctx.config, "round", 5),
-            round_max: getBossConst(ctx.config, "round", 5),
+            round_end: clampInt(sim.roundEnd, 1, 255),
+            round_max: clampInt(sim.roundMax, 1, 255),
           });
           ctx.send(15410, pushPayload);
+        }
+
+        if (guildRec.id > 0 && ctx.hub && typeof ctx.hub.sendToGuild === "function") {
+          ctx.hub.sendToGuild(guildRec.id, 15406, {
+            l2i3st: buildBossRankingList(ctx, db, guildRec),
+          }, { excludePlayerId: brief.id });
+          ctx.hub.sendToGuild(guildRec.id, 15408, {
+            l2i3st: db.boss.matchLogs.slice(0, maxMatchLogs).map((it) => ({
+              g2u3ild_id: toInt64Str(it.guildId),
+              n2a3me: it.name,
+              s2e3rver_id: it.serverId,
+              f2l3ag_id: it.flagId,
+              h2u3rt: toInt64Str(it.hurt),
+              d2e3f_id: toInt64Str(it.defId),
+              d2e3f_name: it.defName,
+              d2e3f_server_id: it.defServerId,
+              d2e3f_flag_id: it.defFlagId,
+              d2e3f_hurt: toInt64Str(it.defHurt),
+              r2e3sult: it.result,
+              s2t3art_sec: it.startSec,
+              s2t3op_sec: it.stopSec,
+            })),
+          }, { excludePlayerId: brief.id });
         }
 
         return fillReply(protocol, 15409, { c2o3de: 1, m2s3g: "ok" });
@@ -676,7 +715,7 @@ export async function register(dispatch, deps = {}) {
           s2e3ason: clampInt(bounds.seasonNum, 1, 127),
           t2u3rn: clampInt(bounds.turn, 1, 127),
           s2t3ate: 2, // 进行中
-          s2t3ep: clampInt(warRec.step, 1, 15),
+          s2t3ep: resolveValidDanStep(ctx.config, warRec.step),
           s2t3ar: clampInt(warRec.star, 0, 32767),
           m2v3p_id: toInt64Str(topMem ? topMem.id : brief.id),
           m2v3p_name: topMem ? (topMem.name || brief.name) : brief.name,
@@ -947,13 +986,28 @@ export async function register(dispatch, deps = {}) {
         const maxStar = Math.max(1, toNum(pcfg?.s2t3ar, point.maxStar || 5));
         const baseScore = Math.max(10, toNum(pcfg?.s2c3ore, point.score || 50));
         const ratio = atkFc / Math.max(1, point.fc);
-        const result = ratio >= 0.65 ? 1 : 2;
+        const replayId = allocReplayId(db);
+        const sim = simulateBattle({
+          player: ctx.player,
+          config: ctx.config,
+          atkHeroes: toEngineHeroes(atkHeroes),
+          atkFc,
+          defHeroes: toEngineHeroes(point.heroes),
+          enemyId: point.playerId,
+          enemyName: point.name,
+          enemyFc: point.fc,
+          isBoss: false,
+          maxRounds: 15,
+          seed: replayId * 37 + brief.id + point.pointId * 13,
+          playId: replayId,
+          battleType: 1,
+        });
+        const result = sim.win ? 1 : 2;
         const star = result === 1
           ? (ratio >= 1.0 ? maxStar : Math.max(1, Math.round(maxStar * Math.min(1, ratio))))
           : Math.max(0, Math.floor(maxStar * 0.25));
         const score = Math.max(0, Math.round((baseScore * star) / maxStar));
         const awards = parseRaceGoods(getRaceConst(ctx.config, "b2a3ttle_award", "[{23, 70}]"));
-        const replayId = allocReplayId(db);
 
         const battleInfo = {
           pointId: point.pointId,
@@ -962,7 +1016,7 @@ export async function register(dispatch, deps = {}) {
           score,
           awards: awards.length > 0 ? awards : [{ id: 23, num: 70 }],
           atkType,
-          replayId,
+          replayId: sim.playId,
           result,
           atkFc,
         };
@@ -983,19 +1037,13 @@ export async function register(dispatch, deps = {}) {
           a2t3k_count: st.war.atkCount,
           t2r3y_count: st.war.tryCount,
           a2t3k_type: atkType,
-          r2e3play_id: toInt64Str(replayId),
+          r2e3play_id: toInt64Str(sim.playId),
           b2a3ttle_type: 1,
           r2e3sult: result,
-          r2o3und_end: 5,
-          r2o3und_max: 15,
-          o2b3jects: buildBattleObjects(
-            { id: brief.id, name: brief.name, sex: brief.sex },
-            atkHeroes,
-            { id: point.playerId, name: point.name },
-            point.heroes,
-            false,
-          ),
-          p2_3stat: buildBattleStats(atkHeroes, point.heroes, result),
+          r2o3und_end: clampInt(sim.roundEnd, 1, 255),
+          r2o3und_max: clampInt(sim.roundMax, 1, 255),
+          o2b3jects: sim.o2b3jects,
+          p2_3stat: sim.p2_3stat,
         });
         st.war.lastBattle = battlePacket;
 
@@ -1003,6 +1051,27 @@ export async function register(dispatch, deps = {}) {
         savePlayer(ctx);
 
         if (typeof ctx.send === "function") ctx.send(15607, battlePacket);
+        if (!isTry && warRec.id > 0 && ctx.hub && typeof ctx.hub.sendToGuild === "function") {
+          ctx.hub.sendToGuild(warRec.id, 15605, {
+            l2o3g_list: (Array.isArray(warRec.atkLogs) ? warRec.atkLogs : [])
+              .filter((lg) => lg && typeof lg === "object")
+              .map((lg) => ({
+                i2d: toInt64Str(lg.id),
+                l2e3vel: clampInt(lg.level, 1, 32767),
+                n2a3me: lg.name || `成员${lg.id}`,
+                f2c: toInt64Str(Math.max(0, toNum(lg.fc, 0))),
+                s2e3rver_id: toNum(lg.serverId, SERVER_ID),
+                s2h3ow: [],
+                p2o3int_id: clampInt(lg.pointId, 1, 127),
+                p2o3int_name: lg.pointName || "",
+                s2t3ar: clampInt(lg.star, 0, 32767),
+                s2c3ore: clampInt(lg.score, 0, 32767),
+              })),
+          }, { excludePlayerId: brief.id });
+          ctx.hub.sendToGuild(warRec.id, 15609, {
+            g2u3ild_list: buildWarRankingList(db, warRec),
+          }, { excludePlayerId: brief.id });
+        }
         return fillReply(protocol, 15606, {
           p2o3int_id: point.pointId,
           c2a3mp_type: clampInt(campType, 0, 127),
@@ -1051,6 +1120,28 @@ export async function register(dispatch, deps = {}) {
           applyWarAttackResult(ctx, db, warRec, st, pending);
           saveGlobalDb(ctx.store, acc);
           savePlayer(ctx);
+          if (warRec.id > 0 && ctx.hub && typeof ctx.hub.sendToGuild === "function") {
+            const brief = safePlayerBrief(ctx.player);
+            ctx.hub.sendToGuild(warRec.id, 15605, {
+              l2o3g_list: (Array.isArray(warRec.atkLogs) ? warRec.atkLogs : [])
+                .filter((lg) => lg && typeof lg === "object")
+                .map((lg) => ({
+                  i2d: toInt64Str(lg.id),
+                  l2e3vel: clampInt(lg.level, 1, 32767),
+                  n2a3me: lg.name || `成员${lg.id}`,
+                  f2c: toInt64Str(Math.max(0, toNum(lg.fc, 0))),
+                  s2e3rver_id: toNum(lg.serverId, SERVER_ID),
+                  s2h3ow: [],
+                  p2o3int_id: clampInt(lg.pointId, 1, 127),
+                  p2o3int_name: lg.pointName || "",
+                  s2t3ar: clampInt(lg.star, 0, 32767),
+                  s2c3ore: clampInt(lg.score, 0, 32767),
+                })),
+            }, { excludePlayerId: brief.id });
+            ctx.hub.sendToGuild(warRec.id, 15609, {
+              g2u3ild_list: buildWarRankingList(db, warRec),
+            }, { excludePlayerId: brief.id });
+          }
         }
         return fillReply(protocol, 15608, { r2e3s: 1, m2s3g: "ok" });
       },
@@ -1267,6 +1358,11 @@ export async function register(dispatch, deps = {}) {
         }
         db.arena.guildPos[resolved.key] = posMap;
         saveGlobalDb(ctx.store, acc);
+        if (resolved.guild.id > 0 && ctx.hub && typeof ctx.hub.sendToGuild === "function") {
+          ctx.hub.sendToGuild(resolved.guild.id, 15632, {
+            l2i3st: getMemberArenaList(ctx, db, resolved),
+          }, { excludePlayerId: safePlayerBrief(ctx.player).id });
+        }
         return fillReply(protocol, 15633, { r2e3s: 1, m2s3g: "ok" });
       },
     },
@@ -1374,8 +1470,8 @@ export async function register(dispatch, deps = {}) {
         saveGlobalDb(ctx.store, acc);
         savePlayer(ctx);
 
-        if (protocol.s1toc2.has(15642) && typeof ctx.send === "function") {
-          ctx.send(15642, fillReply(protocol, 15642, {
+        if (protocol.s1toc2.has(15642)) {
+          const oddsPayload = fillReply(protocol, 15642, {
             l2i3st: view.pair.map((g) => {
               const o = newOdds[String(g.id)] || { rate: 180, totalNum: 0 };
               return {
@@ -1384,7 +1480,11 @@ export async function register(dispatch, deps = {}) {
                 t2o3tal_num: clampInt(o.totalNum, 0, 32767),
               };
             }),
-          }));
+          });
+          if (typeof ctx.send === "function") ctx.send(15642, oddsPayload);
+          if (ctx.hub && typeof ctx.hub.broadcast === "function") {
+            ctx.hub.broadcast(15642, oddsPayload, { excludePlayerId: safePlayerBrief(ctx.player).id });
+          }
         }
 
         return fillReply(protocol, 15636, {
@@ -1582,7 +1682,157 @@ export async function register(dispatch, deps = {}) {
   ];
 
   const count = registerHandlers(dispatch, protocol, defs, DEFAULT_PATH);
+  if (deps?.scheduler && typeof deps.scheduler.registerJob === "function") {
+    deps.scheduler.registerJob("gwar-daily-weekly-settlement", {
+      onDay: (tickCtx) => runGwarDailyReset({
+        ...tickCtx,
+        store: tickCtx.store || deps.store,
+        config: tickCtx.config || deps.config,
+        hub: tickCtx.hub || deps.hub,
+      }),
+      onWeek: (tickCtx) => runGwarWeeklySettlement({
+        ...tickCtx,
+        store: tickCtx.store || deps.store,
+        config: tickCtx.config || deps.config,
+        hub: tickCtx.hub || deps.hub,
+      }),
+    });
+  }
   return count;
+}
+
+export function runGwarDailyReset(tickCtx = {}) {
+  const { store, config, hub, nowMs: ms = Date.now(), nowSec: sec = Math.floor(ms / 1000) } = tickCtx;
+  if (!store) return { ok: false };
+  const fakeCtx = { store, config, hub, now: ms, serverNow: sec };
+  const bounds = currentSeasonBounds(fakeCtx);
+  const { acc, db } = loadGwDb(store);
+  db.war.turn = bounds.turn;
+  db.war.week = bounds.week;
+  db.war.season = bounds.seasonNum;
+  for (const rec of Object.values(db.war.guilds || {})) {
+    if (rec && typeof rec === "object") rec.turnInitialized = "";
+  }
+  saveGlobalDb(store, acc);
+  const onlineIds = hub && typeof hub.onlinePlayerIds === "function" ? hub.onlinePlayerIds() : [];
+  for (const pid of onlineIds) {
+    const p = store.getPlayer?.(pid);
+    if (!p) continue;
+    getPlayerGwState({ player: p, store, config, now: ms, serverNow: sec }, db);
+    store.savePlayer(p);
+  }
+  if (hub && typeof hub.broadcast === "function") {
+    hub.broadcast(15406, { l2i3st: buildBossRankingList(fakeCtx, db, null) });
+    hub.broadcast(15609, { g2u3ild_list: buildWarRankingList(db, null) });
+  }
+  return { ok: true, day: bounds.day, turn: bounds.turn, onlineCount: onlineIds.length };
+}
+
+export function runGwarWeeklySettlement(tickCtx = {}) {
+  const { store, config, hub, nowMs: ms = Date.now(), nowSec: sec = Math.floor(ms / 1000), weekKey: wkArg } = tickCtx;
+  if (!store) return { ok: false };
+  const fakeCtx = { store, config, hub, now: ms, serverNow: sec };
+  const bounds = currentSeasonBounds(fakeCtx);
+  const wk = wkArg || bounds.week;
+  const { acc, db } = loadGwDb(store);
+  if (db.lastSettledWeek === wk) return { ok: true, skipped: true, week: wk };
+
+  // 1) Guild Boss weekly match settlement (g4u5ild_boss_new_cfg[5])
+  const bossAwardsTable = getBossCfg(config)?.["5"] || {};
+  const awardRow = Object.values(bossAwardsTable).find((r) => bounds.seasonNum >= toNum(r?.m2i3n_day, 1) && bounds.seasonNum <= toNum(r?.m2a3x_day, 999))
+    || bossAwardsTable["1"]
+    || null;
+  let bossSettled = 0;
+  for (const rec of Object.values(db.boss.guilds || {})) {
+    if (!rec || typeof rec !== "object") continue;
+    const won = toNum(rec.score, 0) >= toNum(rec.rival?.score, 0);
+    const awards = parseGoodsStr(won ? awardRow?.w2i3n_award : awardRow?.f2a3il_award);
+    if (awards.length === 0) continue;
+    for (const m of Object.values(rec.members || {})) {
+      const p = m && toNum(m.id, 0) > 0 ? store.getPlayer?.(toNum(m.id, 0)) : null;
+      if (!p) continue;
+      grantItems({ player: p, store, config }, awards);
+      store.savePlayer(p);
+      bossSettled++;
+    }
+  }
+  db.boss.lastSettlement = { week: db.boss.week || wk, settledAt: sec, bossId: db.boss.bossId, membersRewarded: bossSettled };
+  db.boss.week = wk;
+  db.boss.bossId = ((bounds.seasonNum - 1) % 8) + 1;
+  db.boss.guilds = {};
+  db.boss.matchLogs = [];
+
+  // 2) Guild Arena weekly guess & rank settlement (g4u5ild_arena_cfg[1/2])
+  const arenaMatches = Array.isArray(db.arena.matches) ? db.arena.matches : [];
+  const winMap = new Map(arenaMatches.map((m) => [`${m.stage}_${m.room}`, toNum(m.winId, 0)]));
+  const rankCfgMap = getArenaCfg(config)?.["2"] || {};
+  const finalMatch = arenaMatches.find((m) => m && m.stage === 7 && m.room === 1);
+  const arenaSettledPlayers = new Set();
+  const seenCandidates = new Set(hub && typeof hub.onlinePlayerIds === "function" ? hub.onlinePlayerIds() : []);
+  for (const gRec of Object.values(db.war.guilds || {})) {
+    for (const mId of Object.keys(gRec?.memberLogs || {})) seenCandidates.add(toNum(mId, 0));
+  }
+  for (const pid of seenCandidates) {
+    if (!pid) continue;
+    const p = store.getPlayer?.(pid);
+    if (!p) continue;
+    const st = getPlayerGwState({ player: p, store, config, now: ms, serverNow: sec }, db);
+    let payout = 0;
+    for (const [k, bet] of Object.entries(st.arena.bets || {})) {
+      if (bet && toNum(bet.guildId, 0) > 0 && winMap.get(k) === toNum(bet.guildId, 0)) {
+        payout += Math.max(0, Math.round((toNum(bet.num, 0) * toNum(bet.rate, 180)) / 100));
+      }
+    }
+    if (payout > 0) {
+      const rawConv = String(getArenaCfg(config)?.["1"]?.g2u3ess_to_assets?.v2a3l || "{23,0.4}");
+      const m = rawConv.match(/\{\s*(\d+)\s*,\s*([0-9.]+)\s*\}/);
+      const assetId = m ? toNum(m[1], 23) : 23;
+      const assetRatio = m ? Number(m[2]) || 0.4 : 0.4;
+      grantItems({ player: p, store, config }, [{ id: assetId, num: Math.max(1, Math.round(payout * assetRatio)) }]);
+    }
+    const pGuildId = toNum(p?.state?.social?.guildId, 0);
+    if (pGuildId > 0 && finalMatch && toNum(finalMatch.winId, 0) === pGuildId) {
+      const rankRows = Object.values(rankCfgMap["1"] || {});
+      const rRow = rankRows.find((r) => toNum(r?.m2i3n_rank, 1) === 1) || rankRows[0];
+      const rAwards = parseGoodsStr(rRow?.r2e3ward);
+      if (rAwards.length > 0) grantItems({ player: p, store, config }, rAwards);
+    }
+    store.savePlayer(p);
+    arenaSettledPlayers.add(pid);
+  }
+  db.arena.lastSettlement = { week: db.arena.week || wk, settledAt: sec, playersSettled: arenaSettledPlayers.size };
+  db.arena.week = "";
+  db.arena.guessPool = {};
+  db.arena.matches = [];
+
+  // 3) Guild War summary snapshot
+  db.war.lastSettlement = {
+    week: db.war.week || wk,
+    season: db.war.season,
+    settledAt: sec,
+    topGuilds: buildWarRankingList(db, null).slice(0, 10),
+  };
+  db.war.week = wk;
+  db.war.season = bounds.seasonNum;
+  db.war.turn = bounds.turn;
+  for (const rec of Object.values(db.war.guilds || {})) {
+    if (rec && typeof rec === "object") rec.turnInitialized = "";
+  }
+  db.lastSettledWeek = wk;
+  saveGlobalDb(store, acc);
+
+  if (hub && typeof hub.broadcast === "function") {
+    hub.broadcast(15406, { l2i3st: buildBossRankingList(fakeCtx, db, null) });
+    hub.broadcast(15609, { g2u3ild_list: buildWarRankingList(db, null) });
+    hub.broadcast(15640, {
+      s2t3age: clampInt(db.arena.stage, 0, 8),
+      s2t3atus: clampInt(db.arena.status, 0, 2),
+      s2t3atus_sec: bounds.sec + getArenaConst(config, "g2u3ess_time", 180),
+      s2t3art_sec: bounds.startSec,
+      s2h3ow_sec: bounds.sec + DAY_SEC,
+    });
+  }
+  return { ok: true, week: wk, bossSettled, arenaSettled: arenaSettledPlayers.size };
 }
 
 export default { register };

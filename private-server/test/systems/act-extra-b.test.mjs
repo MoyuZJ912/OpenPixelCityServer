@@ -9,6 +9,8 @@ import { loadProtocol, encodeFields, decodeFields } from "../../src/codec/index.
 import { loadConfigs } from "../../src/config/index.js";
 import { createStore } from "../../src/storage/index.js";
 import { createDispatcher } from "../../src/systems/dispatch.js";
+import { createSessionHub } from "../../src/ws/hub.js";
+import { createScheduler } from "../../src/systems/scheduler.js";
 import actExtraB from "../../src/systems/activities/act-extra-b.js";
 import { toNum } from "../../src/systems/ext-helpers.js";
 import { ensureCore, addCurrency, getCurrency, bagCount } from "../../src/systems/core/state.js";
@@ -30,7 +32,7 @@ const EXPECTED_IDS = [
   23510, 23511, 23512, 23513, 23520, 23521, 23550,
 ];
 
-const PARTIAL_IDS = new Set([32001, 32015, 32409, 23511, 23512, 23513]);
+const PARTIAL_IDS = new Set([23511, 23512, 23513]);
 
 function makeSampleCs(fields) {
   const out = {};
@@ -47,8 +49,10 @@ function makeHarness(dataDir, protocol, config) {
   const logs = [];
   const log = (m) => logs.push(String(m));
   const store = createStore({ dataDir, log });
-  const dispatch = createDispatcher({ protocol, store, config, log });
-  return { logs, log, store, dispatch };
+  const hub = createSessionHub({ protocol, store, log });
+  const scheduler = createScheduler({ log, ctx: { store, config, protocol, hub } });
+  const dispatch = createDispatcher({ protocol, store, config, hub, scheduler, log });
+  return { logs, log, store, hub, scheduler, dispatch };
 }
 
 function makeSession(protocol, account, player) {
@@ -85,8 +89,8 @@ test("systems/activities/act-extra-b: 48 protocols registration, round-trip, sta
     try { fs.rmSync(dataDir, { recursive: true, force: true }); } catch { /* ignore */ }
   });
 
-  const { log, store, dispatch } = makeHarness(dataDir, protocol, config);
-  const count = await actExtraB.register(dispatch, { protocol, store, config, log });
+  const { log, store, hub, scheduler, dispatch } = makeHarness(dataDir, protocol, config);
+  const count = await actExtraB.register(dispatch, { protocol, store, config, hub, scheduler, log });
 
   await t.test("registration count, path, and honest status distribution", () => {
     assert.equal(count, 48);
@@ -105,8 +109,11 @@ test("systems/activities/act-extra-b: 48 protocols registration, round-trip, sta
         impl++;
       }
     }
-    assert.equal(impl, 42);
-    assert.equal(partial, 6);
+    assert.equal(impl, 45);
+    assert.equal(partial, 3);
+    assert.ok(scheduler.listJobs().includes("act-extra-b:dtls-reset"));
+    assert.ok(scheduler.listJobs().includes("act-extra-b:wjmj-reset"));
+    assert.ok(scheduler.listJobs().includes("act-extra-b:bstp-reset"));
   });
 
   await t.test("full 48-ID C->S and S->C codec round-trip with zero handler errors", async () => {
@@ -251,16 +258,24 @@ test("systems/activities/act-extra-b: 48 protocols registration, round-trip, sta
     const log1 = (await s1.call(dispatch, 32010, { type: 1 })).decoded;
     assert.ok(log1.log_list.length >= 1);
 
-    // two-player defense log unread flag & revenge flow
+    // two-player live hub notification (32011 unread indicator), real defender heroes, and revenge flow
     const p2Acc = store.getOrCreateAccount("extra-b-p2", { channel: "local" });
     const p2 = store.createPlayer("extra-b-p2", { name: "挑战者2", sex: 2 });
     const { core: c2 } = ensureCore(p2, config);
     c2.f2c = 250000;
     store.savePlayer(p2);
     const s2 = makeSession(protocol, p2Acc, p2);
+    hub.attach(s1.session);
+    hub.attach(s2.session);
     await s2.call(dispatch, 32020); // register p2 into ladder
+    s1.sent.length = 0;
     const atkRes = await s2.call(dispatch, 32001, { id: mainPlayer.id, rank: rAfter.rank });
     assert.equal(atkRes.decoded.code, 1);
+    const atkPush32002 = atkRes.pushes.find((p) => p.id === 32002);
+    assert.ok(atkPush32002, "expected 32002 push for p2");
+    assert.equal(atkPush32002.decoded.objects[1].h2e3ros[0].m2t3ype, 0, "expected real defender hero unit (not monster)");
+    assert.notEqual(toNum(atkPush32002.decoded.replay_id, 0), toNum(push32002.decoded.replay_id, 0), "expected distinct replay IDs");
+    assert.ok(s1.sent.some((m) => m.id === 32011 && m.decoded.code === 1), "expected live 32011 defense-log push to online defender s1");
 
     const defLogs = (await s1.call(dispatch, 32010, { type: 2 })).decoded.log_list;
     assert.ok(defLogs.length >= 1, "expected defense log on player 1");
@@ -271,9 +286,13 @@ test("systems/activities/act-extra-b: 48 protocols registration, round-trip, sta
     assert.equal((await s1.call(dispatch, 32013, { id: rec.id })).decoded.code, 1);
     // mismatched target id rejected
     assert.equal((await s1.call(dispatch, 32015, { id: 999999, record_id: rec.record_id })).decoded.code, 0);
+    s2.sent.length = 0;
     const revRes = await s1.call(dispatch, 32015, { id: rec.id, record_id: rec.record_id });
     assert.equal(revRes.decoded.code, 1);
     assert.ok(revRes.pushes.some((p) => p.id === 32002));
+    assert.ok(s2.sent.some((m) => m.id === 32011 && m.decoded.code === 1), "expected live 32011 defense-log push to online defender s2 on revenge");
+    hub.detach(s1.session);
+    hub.detach(s2.session);
     // second revenge rejected (idempotent)
     assert.equal((await s1.call(dispatch, 32015, { id: rec.id, record_id: rec.record_id })).decoded.code, 0);
 
@@ -322,6 +341,8 @@ test("systems/activities/act-extra-b: 48 protocols registration, round-trip, sta
     assert.equal(b1.decoded.code, 1);
     const push32410 = b1.pushes.find((p) => p.id === 32410);
     assert.ok(push32410 && push32410.decoded.result === 1);
+    const wjmjReplayId = toNum(push32410.decoded.replay_id, 0);
+    assert.ok(wjmjReplayId > 0 && wjmjReplayId <= 0xffffffff, "expected uint32-safe replay_id in 32410");
     assert.ok(push32410.decoded.objects[0].h2e3ros.length >= 1, "expected attacker heroes in 32410");
     assert.ok(push32410.decoded.p_stat.length >= 1, "expected p_stat in 32410");
     assert.ok(push32410.decoded.award.length >= 1, "expected award in 32410");
@@ -379,6 +400,30 @@ test("systems/activities/act-extra-b: 48 protocols registration, round-trip, sta
     assert.equal((await s1.call(dispatch, 32420)).decoded.code, 1);
     assert.equal(bagCount(core, 3300001), rapidBefore + 10);
     assert.equal((await s1.call(dispatch, 32401)).decoded.energy, 70);
+  });
+
+  await t.test("scheduler daily/season reset jobs (dtls, wjmj, bstp)", async () => {
+    const bstpBackup = structuredClone(mainPlayer.state.activities.extraB.bstp);
+    const wjmjBackup = structuredClone(mainPlayer.state.activities.extraB.wjmj);
+    const dtlsBackup = structuredClone(mainPlayer.state.activities.extraB.dtls);
+    hub.attach(s1.session);
+    const guardCoinBefore = getCurrency(core, "a2r3ena_guard_coin");
+    const futureMs = Date.now() + 8 * 86400 * 1000;
+    await scheduler.runTick(futureMs);
+    const guardCoinAfter = getCurrency(core, "a2r3ena_guard_coin");
+    assert.ok(guardCoinAfter > guardCoinBefore, "expected dtls daily + season rank awards granted via scheduler");
+    // Re-running tick on same day/week must not double-grant
+    await scheduler.runTick(futureMs + 60_000);
+    assert.equal(getCurrency(core, "a2r3ena_guard_coin"), guardCoinAfter);
+    // bstp weekly sign reset and wjmj buy_times reset
+    assert.equal(mainPlayer.state.activities.extraB.bstp.week_sign, 0);
+    assert.equal(mainPlayer.state.activities.extraB.wjmj.buy_times, 0);
+    // Restore current-day/week snapshots expected by restart persistence test
+    mainPlayer.state.activities.extraB.bstp = bstpBackup;
+    mainPlayer.state.activities.extraB.wjmj = wjmjBackup;
+    mainPlayer.state.activities.extraB.dtls = dtlsBackup;
+    hub.detach(s1.session);
+    store.savePlayer(mainPlayer);
   });
 
   await t.test("235xx missing (23510..23513, 23520, 23521, 23550): lmtcz chain, pool lottery, rank, ack", async () => {

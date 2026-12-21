@@ -405,3 +405,39 @@ export function buildBstpHandlers(protocol) {
     },
   ];
 }
+
+export function registerBstpJobs(scheduler, deps = {}) {
+  if (!scheduler || typeof scheduler.registerJob !== "function") return;
+  scheduler.registerJob("act-extra-b:bstp-reset", {
+    onDay: (tickCtx) => {
+      const store = tickCtx.store || deps.store;
+      const hub = tickCtx.hub || deps.hub;
+      if (!store || !hub || typeof hub.forEachOnline !== "function") return;
+      hub.forEachOnline((session) => {
+        const st = session.player?.state?.activities?.extraB?.bstp;
+        if (!st || st.day === tickCtx.dayKey) return;
+        st.day = tickCtx.dayKey;
+        st.gid = Math.max(1, toNum(st.gid, 0) + 1);
+        st.state = 0;
+        st.hurt = 0;
+        st.daily_hurt = 0;
+        st.use_info = {};
+        st.buy_info = {};
+        st.daily_reward = [];
+        store.savePlayer(session.player);
+      });
+    },
+    onWeek: (tickCtx) => {
+      const store = tickCtx.store || deps.store;
+      const hub = tickCtx.hub || deps.hub;
+      if (!store || !hub || typeof hub.forEachOnline !== "function") return;
+      hub.forEachOnline((session) => {
+        const st = session.player?.state?.activities?.extraB?.bstp;
+        if (!st || st.week === tickCtx.weekKey) return;
+        st.week = tickCtx.weekKey;
+        st.week_sign = 0;
+        store.savePlayer(session.player);
+      });
+    },
+  });
+}

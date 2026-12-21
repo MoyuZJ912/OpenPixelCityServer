@@ -8,7 +8,7 @@ import { registerHandlers } from "../ext-helpers.js";
 import { buildOnlineAndGhHandlers } from "./act-extra-a-online-gh.js";
 import { buildZbookHandlers } from "./act-extra-a-zbook.js";
 import { buildPmactHandlers } from "./act-extra-a-pmact.js";
-import { buildYytxHandlers } from "./act-extra-a-yytx.js";
+import { buildYytxHandlers, registerYytxJobs } from "./act-extra-a-yytx.js";
 
 const DEFAULT_PATH = "systems/activities/act-extra-a.js";
 
@@ -21,6 +21,8 @@ export default {
       ...buildZbookHandlers(protocol),
       ...buildPmactHandlers(protocol),
     ];
-    return registerHandlers(dispatch, protocol, defs, DEFAULT_PATH);
+    const count = registerHandlers(dispatch, protocol, defs, DEFAULT_PATH);
+    registerYytxJobs(deps.scheduler || dispatch.scheduler, { ...deps, protocol });
+    return count;
   },
 };

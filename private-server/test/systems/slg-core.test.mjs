@@ -18,6 +18,8 @@ import {
 import { loadConfigs } from "../../src/config/index.js";
 import { createStore } from "../../src/storage/index.js";
 import { createDispatcher } from "../../src/systems/dispatch.js";
+import { createSessionHub } from "../../src/ws/hub.js";
+import { createScheduler } from "../../src/systems/scheduler.js";
 import { ensureCore, addBagItem, bagCount, getCurrency, addCurrency } from "../../src/systems/core/state.js";
 import slgCore from "../../src/systems/slg/core.js";
 
@@ -42,7 +44,7 @@ const XKHJ_IDS = [
 ];
 
 const ALL_IDS = [...SLG_IDS, ...XKHJ_IDS];
-const EXPECTED_PARTIALS = new Set([18305, 18306, 18323, 18332, 18335, 18423, 18428]);
+const EXPECTED_PARTIALS = new Set([18428]);
 
 function int64Num(v) {
   if (typeof v === "string" && v.includes("~")) {
@@ -60,9 +62,11 @@ function makeTempDir(t) {
 
 async function openEnv(dataDir, config = realConfig) {
   const store = createStore({ dataDir, log: () => {} });
-  const dispatch = createDispatcher({ protocol, store, config, log: () => {} });
-  const registered = await slgCore.register(dispatch, { protocol, store, config, log: () => {} });
-  return { store, dispatch, registered };
+  const hub = createSessionHub({ protocol, store, log: () => {} });
+  const scheduler = createScheduler({ tickMs: 30000, log: () => {}, ctx: { store, config, protocol, hub } });
+  const dispatch = createDispatcher({ protocol, store, config, hub, scheduler, log: () => {} });
+  const registered = await slgCore.register(dispatch, { protocol, store, config, hub, scheduler, log: () => {} });
+  return { store, hub, scheduler, dispatch, registered };
 }
 
 function makePlayer(env, uid, name, { level = 50, fc = 250000 } = {}) {
@@ -166,8 +170,8 @@ test("registers all 72 IDs with honest status and passes full C->S / S->C codec 
       implCount++;
     }
   }
-  assert.equal(implCount, 65);
-  assert.equal(partialCount, 7);
+  assert.equal(implCount, 71);
+  assert.equal(partialCount, 1);
 
   const sampleBodies = {
     18307: { id: 10 },
@@ -653,4 +657,97 @@ test("restart persistence, day/period rollover (including period > 2 task wrap),
   assert.ok(p2Tasks.data.task_list.length >= 20, "period 2 should load tasks");
   const p3Tasks = await callProto(env2, acc2, p2, 18421, {}, day31);
   assert.ok(p3Tasks.data.task_list.length >= 20, "period 3 should wrap and load tasks");
+});
+
+test("hub live multi-client fan-out pushes and scheduler tick arrival/rally/daily settlement", async (t) => {
+  const dir = makeTempDir(t);
+  const env = await openEnv(dir);
+  assert.ok(env.scheduler.listJobs().includes("slg-core-tick"), "slg-core-tick job must be registered");
+
+  const day1 = Date.UTC(2026, 11, 20, 12, 0, 0);
+  const a = makePlayer(env, "u_hub_a", "LeaderA", { fc: 400000 });
+  const b = makePlayer(env, "u_hub_b", "AllyB", { fc: 300000 });
+  const c = makePlayer(env, "u_hub_c", "EnemyC", { fc: 300000 });
+  // Ensure B is in same realm as A and C is in a different realm
+  const aInfo = await callProto(env, a.account, a.player, 18301, {}, day1);
+  const realmA = aInfo.data.realm;
+  const bInfo = await callProto(env, b.account, b.player, 18301, {}, day1);
+  b.player.state.slg.core.slg.realm = realmA;
+  env.store.savePlayer(b.player);
+  const cInfo = await callProto(env, c.account, c.player, 18301, {}, day1);
+  c.player.state.slg.core.slg.realm = (realmA % 3) + 1;
+  env.store.savePlayer(c.player);
+  assert.ok(bInfo.data.realm >= 1 && cInfo.data.realm >= 1);
+
+  const makeLiveSession = (account, player, sid) => {
+    const received = [];
+    const session = {
+      sid,
+      account,
+      player,
+      ws: { readyState: 1 },
+      send: (rid, payload) => {
+        const scFields = protocol.s1toc2.get(rid);
+        assert.ok(scFields, `missing s1toc2 schema for ${rid}`);
+        const decoded = decodeFields(scFields, parseSCFrame(buildSCFrame(rid, encodeFields(scFields, payload))).codec);
+        received.push({ id: rid, data: decoded });
+      },
+    };
+    env.hub.attach(session);
+    return { session, received };
+  };
+  const liveA = makeLiveSession(a.account, a.player, "sA");
+  const liveB = makeLiveSession(b.account, b.player, "sB");
+  const liveC = makeLiveSession(c.account, c.player, "sC");
+
+  // Refresh A's player index entry so realm matches B
+  await callProto(env, b.account, b.player, 18301, {}, day1);
+  await callProto(env, c.account, c.player, 18301, {}, day1);
+  liveA.received.length = 0;
+  liveB.received.length = 0;
+  liveC.received.length = 0;
+
+  // 1) A initiates a rally (18314) -> B gets 18323 + 18332; C gets 18323 (map-wide) but NOT 18332 (realm alert)
+  const targetPoint = ((realmA % 3) + 1) * 10 + 1;
+  const r1 = await callProto(env, a.account, a.player, 18314, { camp: 2, point_id: targetPoint, time_type: 1 }, day1);
+  assert.equal(r1.data.code, 1);
+  assert.ok(liveB.received.some((p) => p.id === 18323), "ally B must receive live 18323 rally update");
+  assert.ok(liveB.received.some((p) => p.id === 18332), "ally B must receive live 18332 rally red-dot alert");
+  assert.ok(liveC.received.some((p) => p.id === 18323), "enemy C must receive live 18323 map rally update");
+  assert.ok(!liveC.received.some((p) => p.id === 18332), "enemy C should not receive realm-scoped 18332 alert");
+
+  // 2) A marches camp 1 (18312) -> B & C receive live 18302 and 18306 pushes
+  liveB.received.length = 0;
+  liveC.received.length = 0;
+  const m1 = await callProto(env, a.account, a.player, 18312, { camp: 1, point_id: targetPoint }, day1);
+  assert.equal(m1.data.code, 1);
+  assert.ok(liveB.received.some((p) => p.id === 18302), "B must receive live 18302 point update");
+  assert.ok(liveB.received.some((p) => p.id === 18306), "B must receive live 18306 march update");
+  assert.ok(liveC.received.some((p) => p.id === 18306), "C must receive live 18306 march update");
+
+  // 3) Advance past march ETA and rally endTime, run scheduler tick -> settles both & pushes live via hub
+  liveA.received.length = 0;
+  liveB.received.length = 0;
+  const futureMs = day1 + 310_000;
+  await env.scheduler.runTick(futureMs);
+  assert.ok(liveA.received.some((p) => p.id === 18303), "A must receive live 18303 after march/rally settlement");
+  assert.ok(liveB.received.some((p) => p.id === 18306), "B must receive live 18306 after march arrival");
+  assert.ok(liveB.received.some((p) => p.id === 18323), "B must receive live 18323 after rally settlement");
+  assert.ok(liveB.received.some((p) => p.id === 18305), "B must receive live 18305 after rally disband");
+  assert.ok(liveB.received.some((p) => p.id === 18302), "B must receive live 18302 after rally combat");
+
+  const activeMasses = await callProto(env, a.account, a.player, 18319, {}, futureMs);
+  assert.equal(activeMasses.data.list.length, 0, "expired rally must be settled and removed by scheduler");
+  const pAfter = env.store.getPlayer(a.player.id);
+  assert.equal(pAfter.state.slg.core.slg.teams[1].moveList.length, 0, "arrived march moveList must be cleared");
+  assert.ok(pAfter.state.miscExt?.battle?.lastReplayId, "simulateBattle replay must be saved on SLG combat");
+
+  // 4) Daily rollover triggers 18335 & 18423 hub broadcasts
+  liveA.received.length = 0;
+  liveB.received.length = 0;
+  await env.scheduler.runTick(day1 + 2 * 86400 * 1000);
+  assert.ok(liveA.received.some((p) => p.id === 18335), "A must receive daily 18335 broadcast");
+  assert.ok(liveB.received.some((p) => p.id === 18335), "B must receive daily 18335 broadcast");
+  assert.ok(liveA.received.some((p) => p.id === 18423), "A must receive daily 18423 XKHJ task reset broadcast");
+  assert.ok(liveB.received.some((p) => p.id === 18423), "B must receive daily 18423 XKHJ task reset broadcast");
 });

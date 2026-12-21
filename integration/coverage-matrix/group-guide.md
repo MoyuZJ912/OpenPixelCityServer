@@ -1,6 +1,6 @@
 # 协议语义参考（按系统组）
 
-> 生成时间：2026-12-20T15:19:52.970Z
+> 生成时间：2026-12-21T14:26:37.591Z
 >
 > 用途：给 systems worker 挑选优先实现的 C→S 协议。**分组沿用 group-assignment.json，未改动**；id 本身是混淆后的编号，语义为推测
 >
@@ -64,7 +64,7 @@
 | 11106 | 玩家/角色/主城 | 模块 playerctrl.ts；字段 player_name,career,realm；控制器 MainCityCtrl | call×3, recv×1 | 19 字段 | implemented |
 | 16826 | 玩家/角色/主城 | 模块 maincityctrl.ts；字段 player_name；控制器 MainCityCtrl | sendfn×1, call×2, recv×1 | 1 字段 | implemented |
 | 13315 | 玩家/角色/主城 | 模块 maincityctrl.ts；字段 skin_id；控制器 MainCityCtrl | call×3, recv×1 | 4 字段 | implemented |
-| 11120 | 玩家/角色/主城 | 字段 player_name,career,realm | sendfn×1, call×1, recv×1 | 1 字段 | partial |
+| 11120 | 玩家/角色/主城 | 字段 player_name,career,realm | sendfn×1, call×1, recv×1 | 1 字段 | implemented |
 | 13425 | 玩家/角色/主城 | 模块 maincityctrl.ts；字段 skin_id；控制器 MainCityCtrl | call×2, recv×1 | 4 字段 | implemented |
 | 11611 | 玩家/角色/主城 | 字段 player_name,career,realm | 未引用 | 4 字段 | implemented |
 | 12089 | 玩家/角色/主城 | 字段 career,realm,fashion_id | sendfn×1, call×1, recv×1 | 3 字段 | implemented |
@@ -157,7 +157,7 @@
 
 | id | 语义推测 | 依据（字段/模块/控制器/片段关键词） | 客户端使用 | 回包 | 当前状态 |
 |---:|---|---|---|---|---|
-| 11120 | 英雄 | 字段 hero_id,hero_list,hero_fc | sendfn×1, call×1, recv×1 | 1 字段 | partial |
+| 11120 | 英雄 | 字段 hero_id,hero_list,hero_fc | sendfn×1, call×1, recv×1 | 1 字段 | implemented |
 | 12004 | 英雄 | 模块 heroctrl.ts；字段 hero_id,hero_ids | call×2, recv×1 | 6 字段 | partial |
 | 12530 | 英雄 | 字段 hero_id,hero_list,hero_pos | sendfn×1, call×1, recv×1 | 7 字段 | implemented |
 | 13315 | 英雄 | 字段 hero_id,heros；片段 hero | call×3, recv×1 | 4 字段 | implemented |
@@ -179,7 +179,7 @@
 | id | 语义推测 | 依据（字段/模块/控制器/片段关键词） | 客户端使用 | 回包 | 当前状态 |
 |---:|---|---|---|---|---|
 | 11106 | 装备 | 字段 gear_id,gear_list,gear_pos,gear_star | call×3, recv×1 | 19 字段 | implemented |
-| 11120 | 装备 | 字段 gear_id,gear_list,gear_pos,gear_star | sendfn×1, call×1, recv×1 | 1 字段 | partial |
+| 11120 | 装备 | 字段 gear_id,gear_list,gear_pos,gear_star | sendfn×1, call×1, recv×1 | 1 字段 | implemented |
 | 12089 | 装备 | 字段 gear_id,gear_list,gear_pos,gear_star | sendfn×1, call×1, recv×1 | 3 字段 | implemented |
 | 12114 | 装备 | 字段 gear_id,gear_list,gear_pos,gear_star | call×1, recv×1 | 3 字段 | implemented |
 | 12001 | 装备 | 字段 gear_id,gear_list,gear_pos,gear_star | call×1 | 29 字段 | implemented |
@@ -211,9 +211,9 @@
 | 16900 | 战斗/结算 | 字段 anger,buff_id | sendfn×1, call×2, recv×1 | 10 字段 | implemented |
 | 15360 | 战斗/结算 | 字段 hurt,is_skip | sendfn×1, call×1, recv×1 | 8 字段 | implemented |
 | 16802 | 战斗/结算 | 字段 battle_times,is_battle_skip | sendfn×1, call×1, recv×1 | 5 字段 | implemented |
-| 18207 | 战斗/结算 | 字段 is_skip；片段 battle,round | sendfn×1, call×1, recv×1 | 4 字段 | partial |
+| 18207 | 战斗/结算 | 字段 is_skip；片段 battle,round | sendfn×1, call×1, recv×1 | 4 字段 | implemented |
 | 15408 | 战斗/结算 | 字段 hurt | call×1, recv×1 | 1 字段 | implemented |
-| 16806 | 战斗/结算 | 字段 replay_id | sendfn×1, call×2, recv×1 | 1 字段 | partial |
+| 16806 | 战斗/结算 | 字段 replay_id | sendfn×1, call×2, recv×1 | 1 字段 | implemented |
 | 18001 | 战斗/结算 | 字段 hurt | call×3, recv×1 | 12 字段 | implemented |
 | 18330 | 战斗/结算 | 字段 target_value | call×3, recv×1 | 3 字段 | implemented |
 
@@ -274,7 +274,7 @@
 | 32240 | Boss/异兽/爬塔 | 模块 towerdefctrl.ts；片段 tower | call×2, recv×1 | 12 字段 | implemented |
 | 15405 | Boss/异兽/爬塔 | 模块 armybossctrl.ts | sendfn×1, call×3, recv×1 | 16 字段 | implemented |
 | 23100 | Boss/异兽/爬塔 | 模块 towerctrl.ts | sendfn×1, call×3, recv×1 | 7 字段 | implemented |
-| 16806 | Boss/异兽/爬塔 | 模块 towerctrl.ts | sendfn×1, call×2, recv×1 | 1 字段 | partial |
+| 16806 | Boss/异兽/爬塔 | 模块 towerctrl.ts | sendfn×1, call×2, recv×1 | 1 字段 | implemented |
 | 20201 | Boss/异兽/爬塔 | 字段 boss_reward | call×3, recv×1 | 13 字段 | implemented |
 | 12444 | Boss/异兽/爬塔 | 模块 beastctrl.ts | sendfn×1, call×1, recv×1 | 3 字段 | implemented |
 
@@ -351,7 +351,7 @@
 | 18201 | 排行榜 | 字段 rank,guild_rank | sendfn×1, call×3, recv×1 | 11 字段 | implemented |
 | 21713 | 排行榜 | 字段 rank,rank_list | sendfn×1, call×1, recv×1 | 4 字段 | implemented |
 | 11640 | 排行榜 | 字段 rank,guild_rank | call×2, recv×1 | 1 字段 | implemented |
-| 13003 | 排行榜 | 字段 rank,rank_ratio | sendfn×1, call×1, recv×1 | 1 字段 | partial |
+| 13003 | 排行榜 | 字段 rank,rank_ratio | sendfn×1, call×1, recv×1 | 1 字段 | implemented |
 | 15423 | 排行榜 | 字段 rank,my_rank | sendfn×1, call×1, recv×1 | 8 字段 | implemented |
 | 15651 | 排行榜 | 字段 rank,self_rank | sendfn×1, call×1, recv×1 | 3 字段 | implemented |
 | 15676 | 排行榜 | 字段 rank,self_rank | sendfn×1, call×1, recv×1 | 8 字段 | implemented |
@@ -371,10 +371,10 @@
 | 15306 | 队伍/联合作战/世界 | 模块 armyctrl.ts | call×3, recv×1 | 1 字段 | implemented |
 | 15324 | 队伍/联合作战/世界 | 模块 armyctrl.ts | call×3, recv×1 | 4 字段 | partial |
 | 15341 | 队伍/联合作战/世界 | 模块 armyctrl.ts | call×3, recv×1 | 1 字段 | implemented |
-| 13001 | 队伍/联合作战/世界 | 模块 armyctrl.ts | sendfn×1, call×1, recv×1 | 7 字段 | partial |
-| 13003 | 队伍/联合作战/世界 | 模块 armyctrl.ts | sendfn×1, call×1, recv×1 | 1 字段 | partial |
-| 13004 | 队伍/联合作战/世界 | 模块 armyctrl.ts | sendfn×1, call×1, recv×1 | 4 字段 | partial |
-| 13005 | 队伍/联合作战/世界 | 模块 armyctrl.ts | sendfn×1, call×1, recv×1 | 1 字段 | partial |
+| 13001 | 队伍/联合作战/世界 | 模块 armyctrl.ts | sendfn×1, call×1, recv×1 | 7 字段 | implemented |
+| 13003 | 队伍/联合作战/世界 | 模块 armyctrl.ts | sendfn×1, call×1, recv×1 | 1 字段 | implemented |
+| 13004 | 队伍/联合作战/世界 | 模块 armyctrl.ts | sendfn×1, call×1, recv×1 | 4 字段 | implemented |
+| 13005 | 队伍/联合作战/世界 | 模块 armyctrl.ts | sendfn×1, call×1, recv×1 | 1 字段 | implemented |
 | 15337 | 队伍/联合作战/世界 | 模块 armyctrl.ts | call×2, recv×1 | 1 字段 | implemented |
 | 15364 | 队伍/联合作战/世界 | 模块 armyctrl.ts | sendfn×1, call×1, recv×1 | 2 字段 | implemented |
 | 15365 | 队伍/联合作战/世界 | 模块 armyctrl.ts | sendfn×1, call×1, recv×1 | 3 字段 | implemented |

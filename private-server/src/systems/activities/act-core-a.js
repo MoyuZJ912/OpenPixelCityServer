@@ -199,6 +199,20 @@ function chargeGoldOf(player) {
   );
 }
 
+function getPurchasedMap(player) {
+  const real = player?.state?.economy?.recharge?.purchased;
+  const legacy = player?.state?.economy?.charge?.boughtGifts;
+  return {
+    ...(legacy && typeof legacy === "object" ? legacy : {}),
+    ...(real && typeof real === "object" ? real : {}),
+  };
+}
+
+function getChargeCny(config, chargeId, fallback) {
+  const row = readConfig(config, "c4h5arge_cfg")?.["1"]?.[String(chargeId)];
+  return row ? asInt(row.c2n3y, fallback) : fallback;
+}
+
 function pickFiveStarHeroIds(config, limit = 12) {
   const tbl = readConfig(config, "h4e5ro_cfg")?.["2"] || {};
   const ids = [];
@@ -389,12 +403,13 @@ function getTimeExchangeGoods(config, actId) {
 // -----------------------------------------------------------------------------
 // 5. 升星活动（upSt3a2r）：23413 / 23414 / 23415
 // -----------------------------------------------------------------------------
+// 无专属 up_star_cfg 奖励表；chargeId 与 money 对齐真实 c4h5arge_cfg[1] type=1（自选升星）
 const UPSTAR_TIERS = [
   { id: 1, name: "五星成就", star: 5, money: 0, chargeId: 0, normal: [{ id: 1, num: 200 }, { id: 20210100, num: 2 }], pay: [{ id: 20210200, num: 2 }] },
-  { id: 2, name: "六星成就", star: 6, money: 6, chargeId: 101001, normal: [{ id: 1, num: 300 }, { id: 20210100, num: 3 }], pay: [{ id: 20210200, num: 3 }] },
-  { id: 3, name: "七星成就", star: 7, money: 30, chargeId: 101002, normal: [{ id: 1, num: 500 }, { id: 20210100, num: 5 }], pay: [{ id: 20210200, num: 5 }] },
-  { id: 4, name: "八星成就", star: 8, money: 68, chargeId: 101003, normal: [{ id: 1, num: 800 }, { id: 20210200, num: 3 }], pay: [{ id: 20210200, num: 8 }] },
-  { id: 5, name: "十星成就", star: 10, money: 128, chargeId: 101004, normal: [{ id: 1, num: 1200 }, { id: 20210200, num: 5 }], pay: [{ id: 20210200, num: 10 }] },
+  { id: 2, name: "六星成就", star: 6, money: 6, chargeId: 108101, normal: [{ id: 1, num: 300 }, { id: 20210100, num: 3 }], pay: [{ id: 20210200, num: 3 }] },
+  { id: 3, name: "七星成就", star: 7, money: 30, chargeId: 108102, normal: [{ id: 1, num: 500 }, { id: 20210100, num: 5 }], pay: [{ id: 20210200, num: 5 }] },
+  { id: 4, name: "八星成就", star: 8, money: 68, chargeId: 108103, normal: [{ id: 1, num: 800 }, { id: 20210200, num: 3 }], pay: [{ id: 20210200, num: 8 }] },
+  { id: 5, name: "十星成就", star: 10, money: 128, chargeId: 108104, normal: [{ id: 1, num: 1200 }, { id: 20210200, num: 5 }], pay: [{ id: 20210200, num: 10 }] },
 ];
 
 const UPSTAR_LIMIT_STAR = 5;
@@ -1002,6 +1017,43 @@ function getWelfareGiveRow(config, id) {
   return null;
 }
 
+function getWelfareGiveSheet(config, actId) {
+  const wf = readConfig(config, "w4e5lfare_cfg") || {};
+  // actGiveMc / giveMc 对应 w4e5lfare_cfg[7]（直升礼包_英雄，字段与 23461 完全一致）
+  const offset = asInt(actId, 0) - DEFAULT_ACT_IDS.giveMc;
+  const sheetKey = offset >= 0 && offset <= 7 && wf[String(7 + offset)] ? String(7 + offset) : "7";
+  const tbl = wf[sheetKey] || wf["7"] || {};
+  return Object.values(tbl)
+    .filter((r) => r && asInt(r.i2d, 0) > 0)
+    .map((r) => ({
+      id: asInt(r.i2d, 0),
+      day: Math.max(1, asInt(r.d2a3y, 1)),
+      chargeId: asInt(r.c2h3arge_id, 0),
+      reward: parseGoodsStr(r.r2e3ward),
+      baseId: asInt(r.p2r3eview, 0),
+      star: asInt(r.s2t3ar, 5),
+      color: asInt(r.c2o3lor, 5),
+      replay: asInt(r.r2e3play, 0),
+      preview: asInt(r.p2r3eview, 0),
+    }))
+    .sort((a, b) => (a.day - b.day) || (a.id - b.id));
+}
+
+function buildLevGiftReply(protocol, actId, pClaimed, gMap, lv) {
+  return fillReply(protocol, 23436, {
+    a2c3tivity_id: actId,
+    l2i3st: LEV_GIFT_DEFS.map((d) => ({
+      g2i3ft_id: d.id,
+      l2i3mit_level: d.level,
+      n2o3w_num: asInt(gMap[String(d.id)], 0),
+      m2a3x_num: d.max,
+      n2a3me: d.name,
+      s2t3atue: pClaimed.includes(d.id) ? 2 : (lv >= d.level ? 1 : 0),
+      g2o3ods: toBaseNumPairs(d.goods),
+    })),
+  });
+}
+
 // -----------------------------------------------------------------------------
 // 活动列表组装（23401）
 // type 严格对齐客户端 bc1eHdTp，entrance 严格对齐 bc1cnzchdEvt（101=限时活动，9001=节日聚合）
@@ -1196,7 +1248,7 @@ export default {
       {
         id: 22210,
         status: "partial",
-        note: "七日/合服福利领取（已接入 w4e5lfare_cfg[7..14] 真实奖励与 t2y3pe；22209/22211-22217 预取与充值解锁由 economy/welfare-p2 管理）",
+        note: "七日/合服福利领取（接入 w4e5lfare_cfg[7..14] 真实奖励与 t2y3pe，并同步 actGiveMc；22209/22211-22217 预取与充值解锁由 economy/welfare-p2 管理）",
         fn: async (ctx) => {
           const id = asInt(ctx.data?.i2d ?? ctx.data?.d2a3y, 0);
           const row = getWelfareGiveRow(ctx.config, id);
@@ -1206,6 +1258,10 @@ export default {
           ensureArr(sa, "claimedDays");
           if (sa.claimedDays.includes(id)) return failCode(protocol, 22210, "该档奖励已领取", { i2d: id, t2y3pe: row.type });
           sa.claimedDays.push(id);
+          if (row.type === 1) {
+            const gm = ensureArr(ensureObj(ensureObj(st, "actGiveMc"), String(DEFAULT_ACT_IDS.actGiveMc), () => ({ claimed: [] })), "claimed");
+            if (!gm.includes(id)) gm.push(id);
+          }
           const rewards = row.reward.length > 0 ? row.reward : [{ id: 1, num: 100 }, { id: 2, num: 10000 }];
           grantItems(ctx, rewards);
           savePlayer(ctx);
@@ -1282,12 +1338,20 @@ export default {
       {
         id: 23413,
         status: "partial",
-        note: "升星活动查询（无专属配置表且付费档需外部充值回调解锁；l2i3mit_ids 按客户端 bc1vbzaznHrIdf 语义为禁用列表）",
+        note: "升星活动查询（客户端无独立 up_star_cfg 奖励表；chargeId/价格已对齐 c4h5arge_cfg[1] type=1 自选升星，并同步 economy.recharge.purchased 到 b2u3y；l2i3mit_ids 为禁用列表）",
         fn: async (ctx) => {
           const actId = actIdFrom(ctx, DEFAULT_ACT_IDS.upStar);
           const b = ensureUpStarBucket(ctx, actId);
+          const purchased = getPurchasedMap(ctx.player);
+          let dirty = false;
+          for (const t of UPSTAR_TIERS) {
+            if (t.chargeId > 0 && asInt(purchased[String(t.chargeId)], 0) > 0 && !b.boughtPay.includes(t.id)) {
+              b.boughtPay.push(t.id);
+              dirty = true;
+            }
+          }
           const curStar = maxHeroStarOf(ctx.player, ctx.config, asInt(b.baseId, 0));
-          savePlayer(ctx);
+          if (dirty || !b.endSec) savePlayer(ctx);
           return fillReply(protocol, 23413, {
             a2c3tivity_id: actId,
             b2a3se_id: b.baseId,
@@ -1300,7 +1364,7 @@ export default {
               f2i3nish: b.claimedNormal.includes(t.id) ? 1 : 0,
               b2u3y: b.boughtPay.includes(t.id) ? 1 : 0,
               s2t3ar: t.star,
-              m2o3ney: t.money,
+              m2o3ney: t.chargeId > 0 ? getChargeCny(ctx.config, t.chargeId, t.money) : t.money,
               c2h3arge_id: t.chargeId,
               n2o3rmal_award: toBaseNumPairs(t.normal),
               p2a3y_award: toBaseNumPairs(t.pay),
@@ -1755,24 +1819,13 @@ export default {
           const { db } = getGlobal(ctx.store);
           const gMap = ensureObj(ensureObj(db, "levGift"), String(actId));
           const lv = Math.max(1, asInt(ctx.player?.level, 1));
-          return fillReply(protocol, 23436, {
-            a2c3tivity_id: actId,
-            l2i3st: LEV_GIFT_DEFS.map((d) => ({
-              g2i3ft_id: d.id,
-              l2i3mit_level: d.level,
-              n2o3w_num: asInt(gMap[String(d.id)], 0),
-              m2a3x_num: d.max,
-              n2a3me: d.name,
-              s2t3atue: pClaimed.includes(d.id) ? 2 : (lv >= d.level ? 1 : 0),
-              g2o3ods: toBaseNumPairs(d.goods),
-            })),
-          });
+          return buildLevGiftReply(protocol, actId, pClaimed, gMap, lv);
         },
       },
       {
         id: 23437,
         status: "implemented",
-        note: "领取全服限量等级礼包",
+        note: "领取全服限量等级礼包（实时 hub 推送全服剩余库存）",
         fn: async (ctx) => {
           const actId = actIdFrom(ctx, DEFAULT_ACT_IDS.levGift);
           const id = asInt(ctx.data?.i2d, 0);
@@ -1793,6 +1846,17 @@ export default {
           grantItems(ctx, def.goods);
           saveGlobalDb(ctx.store, acc);
           savePlayer(ctx);
+          const callerId = safePlayerBrief(ctx.player).id;
+          const hub = ctx.hub;
+          if (hub && typeof hub.forEachOnline === "function") {
+            hub.forEachOnline((onlineSession) => {
+              const op = onlineSession?.player;
+              if (!op || asInt(op.id, 0) === callerId) return;
+              const oClaimed = op.state?.activities?.coreA?.levGift?.[String(actId)]?.claimed || [];
+              const oLv = Math.max(1, asInt(op.level, 1));
+              hub.sendToPlayer(op.id, 23436, buildLevGiftReply(protocol, actId, oClaimed, gMap, oLv));
+            });
+          }
           return okCode(protocol, 23437, { a2c3tivity_id: actId, i2d: id });
         },
       },
@@ -2161,18 +2225,25 @@ export default {
       },
       {
         id: 23461,
-        status: "partial",
-        note: "活动送豪杰/GiveMC查询（读取 yy_seven_hero_cfg 与 h4e5ro_cfg 真实星级/品质；付费解锁回调与 23462 推送由充值系统管理）",
+        status: "implemented",
+        note: "活动送豪杰/GiveMC查询（对齐 w4e5lfare_cfg[7] 真实配置与 h4e5ro_cfg，同步 economy.recharge.purchased 与 22210 领奖态）",
         fn: async (ctx) => {
           const actId = actIdFrom(ctx, DEFAULT_ACT_IDS.giveMc);
           const st = getState(ctx.player);
           const claimed = ensureArr(ensureObj(ensureObj(st, "actGiveMc"), String(actId), () => ({ claimed: [] })), "claimed");
-          const rows = getSevenHeroRows(ctx.config, actId);
+          const saClaimed = Array.isArray(st.sevenAct?.claimedDays) ? st.sevenAct.claimedDays : [];
+          const purchased = getPurchasedMap(ctx.player);
+          const rows = getWelfareGiveSheet(ctx.config, actId);
           const heroCfg = readConfig(ctx.config, "h4e5ro_cfg")?.["2"] || {};
+          const doneIds = new Set(claimed.map((x) => asInt(x, 0)).filter((x) => x > 0));
+          for (const r of rows) {
+            if (saClaimed.includes(r.id)) doneIds.add(r.id);
+            if (r.chargeId > 0 && asInt(purchased[String(r.chargeId)], 0) > 0) doneIds.add(r.id);
+          }
           return fillReply(protocol, 23461, {
             a2c3tivity_id: actId,
             l2i3st: rows.slice(0, 7).map((r) => {
-              const hBase = r.baseId > 0 ? r.baseId : 2105010;
+              const hBase = r.baseId > 0 ? r.baseId : 105010;
               const h = heroCfg[String(hBase)] || {};
               return {
                 i2d: r.id,
@@ -2180,13 +2251,13 @@ export default {
                 c2h3arge_id: r.chargeId,
                 r2e3ward: toBaseNumPairs(r.reward),
                 b2a3se_id: hBase,
-                s2t3ar: asInt(h.s2t3ar_first, 5),
-                c2o3lor: asInt(h.i2n3it_color, 5),
-                r2e3play: 0,
-                p2r3eview: hBase,
+                s2t3ar: r.star > 0 ? r.star : asInt(h.s2t3ar_first, 5),
+                c2o3lor: r.color > 0 ? r.color : asInt(h.i2n3it_color, 5),
+                r2e3play: r.replay,
+                p2r3eview: r.preview > 0 ? r.preview : hBase,
               };
             }),
-            r2e3ward: claimed.map((id) => ({ i2d: id })),
+            r2e3ward: [...doneIds].sort((a, b) => a - b).map((id) => ({ i2d: id })),
           });
         },
       },
@@ -2763,6 +2834,23 @@ export default {
       clawOptionals: CLAW_OPTIONALS,
       ensureClawBucket,
     });
+    const scheduler = deps?.scheduler || dispatch?.scheduler;
+    if (scheduler && typeof scheduler.registerJob === "function") {
+      scheduler.registerJob("act-core-a:daily-reset", {
+        onDay(tickCtx) {
+          const hub = tickCtx?.hub || deps?.hub || dispatch?.hub;
+          if (!hub || typeof hub.forEachOnline !== "function") return;
+          const sec = Math.floor((tickCtx?.nowMs ?? Date.now()) / 1000);
+          hub.forEachOnline((onlineSession) => {
+            const op = onlineSession?.player;
+            if (!op) return;
+            const fakeCtx = { player: op, config: deps?.config, serverNow: sec, now: tickCtx?.nowMs ?? Date.now() };
+            hub.sendToPlayer(op.id, 23401, { a2c3tivity_list: buildActivityCatalog(fakeCtx) });
+            hub.sendToPlayer(op.id, 23462, { a2c3tivity_id: DEFAULT_ACT_IDS.actGiveMc, i2d: 0 });
+          });
+        },
+      });
+    }
     return coreCount + missingCount;
   },
 };

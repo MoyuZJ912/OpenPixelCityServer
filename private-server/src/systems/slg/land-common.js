@@ -30,12 +30,12 @@ export const DEFAULT_BEAST_IDS = [4001, 4002, 5001, 5002];
 export const NPC_PROFILES = Object.freeze([
   { id: 930001, name: "星穹守望", level: 65, fc: 32000, serverId: 1, sex: 1, officer: 1 },
   { id: 930002, name: "霜狼领主", level: 62, fc: 28500, serverId: 1, sex: 1, officer: 2 },
-  { id: 930003, name: "绯月琴师", level: 60, fc: 25800, serverId: 1, sex: 2, officer: 0 },
-  { id: 930004, name: "铁壁重骑", level: 58, fc: 23000, serverId: 1, sex: 1, officer: 0 },
-  { id: 930005, name: "晨露祭司", level: 56, fc: 20500, serverId: 1, sex: 2, officer: 0 },
-  { id: 930006, name: "暗影游侠", level: 54, fc: 18200, serverId: 1, sex: 1, officer: 0 },
-  { id: 930007, name: "苍雷法师", level: 52, fc: 16400, serverId: 1, sex: 2, officer: 0 },
-  { id: 930008, name: "荒原旅者", level: 50, fc: 14800, serverId: 1, sex: 1, officer: 0 },
+  { id: 930003, name: "绯月琴师", level: 60, fc: 25800, serverId: 1, sex: 2, officer: 1 },
+  { id: 930004, name: "铁壁重骑", level: 58, fc: 23000, serverId: 1, sex: 1, officer: 1 },
+  { id: 930005, name: "晨露祭司", level: 56, fc: 20500, serverId: 1, sex: 2, officer: 1 },
+  { id: 930006, name: "暗影游侠", level: 54, fc: 18200, serverId: 1, sex: 1, officer: 1 },
+  { id: 930007, name: "苍雷法师", level: 52, fc: 16400, serverId: 1, sex: 2, officer: 1 },
+  { id: 930008, name: "荒原旅者", level: 50, fc: 14800, serverId: 1, sex: 1, officer: 1 },
 ]);
 
 export function hashInt(seed) {

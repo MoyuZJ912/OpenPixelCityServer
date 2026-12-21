@@ -87,17 +87,121 @@ export function readGuildOfPlayer(store, player) {
   return { guild: null, member: null, socialDb };
 }
 
-export function syncGuildMembershipSnapshot(pa, guild, ctx) {
-  if (!pa || typeof pa !== "object") return;
+export function syncGuildMembershipSnapshot(pa, guild, ctx, opts = {}) {
+  if (!pa || typeof pa !== "object") return false;
   const curGid = guild ? toNum(guild.id) : 0;
   const prevGid = toNum(pa.lastKnownGuildId, 0);
   if (curGid > 0) {
     pa.lastKnownGuildId = curGid;
-  } else if (prevGid > 0) {
-    pa.lastLeaveSec = nowSec(ctx);
-    pa.lastLeaveType = 1;
-    pa.lastKnownGuildId = 0;
+    return false;
   }
+  if (prevGid > 0) {
+    const socialDb = readSocialDb(ctx?.store);
+    const guildStillExists = Boolean(socialDb?.guilds && socialDb.guilds[String(prevGid)]);
+    const leaveType = opts.leaveType || (guildStillExists ? 1 : 2);
+    const leaveSec = nowSec(ctx);
+    pa.lastLeaveSec = leaveSec;
+    pa.lastLeaveType = leaveType;
+    pa.lastKnownGuildId = 0;
+    if (!opts.skipPush && ctx?.player) {
+      pushGuildLeaveNotification(ctx?.hub, toNum(ctx.player.id), leaveSec, leaveType);
+    }
+    return true;
+  }
+  return false;
+}
+
+export function notifyPlayer(hubOrCtx, playerId, id, obj) {
+  const hub = hubOrCtx?.hub || hubOrCtx;
+  const pid = toNum(playerId);
+  if (!pid || !hub || typeof hub.sendToPlayer !== "function") return 0;
+  try { return hub.sendToPlayer(pid, id, obj || {}) || 0; } catch { return 0; }
+}
+
+export function notifyGuild(hubOrCtx, guildId, id, obj, opts = {}) {
+  const hub = hubOrCtx?.hub || hubOrCtx;
+  const gid = toNum(guildId);
+  if (!gid || !hub || typeof hub.sendToGuild !== "function") return 0;
+  try { return hub.sendToGuild(gid, id, obj || {}, opts) || 0; } catch { return 0; }
+}
+
+export function notifyAll(hubOrCtx, id, obj, opts = {}) {
+  const hub = hubOrCtx?.hub || hubOrCtx;
+  if (!hub || typeof hub.broadcast !== "function") return 0;
+  try { return hub.broadcast(id, obj || {}, opts) || 0; } catch { return 0; }
+}
+
+export function pushGuildLeaveNotification(hub, playerId, timeSec = Math.floor(Date.now() / 1000), leaveType = 1) {
+  return notifyPlayer(hub, playerId, 15369, {
+    t2i3me: Math.max(0, asInt(timeSec, 0)),
+    t2y3pe: clampInt(leaveType, 1, 127),
+  });
+}
+
+export function buildScaledEngineHeroes(player, targetFc, config) {
+  const rawList = Array.isArray(player?.state?.core?.heroes?.list)
+    ? player.state.core.heroes.list.filter((h) => h && typeof h === "object").slice(0, 6)
+    : [];
+  const safeTarget = Math.max(100, Math.round(toNum(targetFc, 1000)));
+  if (rawList.length > 0) {
+    const rawSum = rawList.reduce((s, h) => s + Math.max(0, toNum(h.f2c, 0)), 0);
+    const scale = rawSum > 0 && safeTarget > rawSum ? safeTarget / rawSum : 1;
+    const evenShare = Math.max(100, Math.round(safeTarget / rawList.length));
+    return rawList.map((h, i) => ({
+      ...h,
+      i2d: Math.max(1, asInt(h.i2d, i + 1)),
+      b2a3se_id: asInt(h.b2a3se_id, 202020),
+      l2e3vel: Math.max(1, asInt(h.l2e3vel ?? h.l2e3v, 1)),
+      s2t3ar: Math.max(1, asInt(h.s2t3ar, 1)),
+      f2c: rawSum > 0 ? Math.max(100, Math.round(Math.max(100, toNum(h.f2c, evenShare)) * scale)) : evenShare,
+    }));
+  }
+  const lv = clampInt(player?.level ?? 1, 1, 32767);
+  const pool = [202020, 102010, 101010, 203010, 301010];
+  const eachFc = Math.max(100, Math.round(safeTarget / pool.length));
+  return pool.map((bid, i) => ({
+    i2d: i + 1,
+    b2a3se_id: bid,
+    s2t3age: 0,
+    l2e3vel: lv,
+    s2t3ar: 3 + (i % 2),
+    r2e3alm: (i % 4) + 1,
+    c2a3reer: (i % 4) + 1,
+    f2c: eachFc,
+  }));
+}
+
+export function checkOnlineGuildDepartures(store, hub, sec = Math.floor(Date.now() / 1000)) {
+  if (!store || !hub || typeof hub.onlinePlayerIds !== "function") return 0;
+  let pushed = 0;
+  const ids = hub.onlinePlayerIds();
+  for (const pid of ids) {
+    const p = store.getPlayer?.(pid);
+    if (!p) continue;
+    const pa = p?.state?.guildwar?.army;
+    if (!pa || typeof pa !== "object") continue;
+    const { guild } = readGuildOfPlayer(store, p);
+    const curGid = guild ? toNum(guild.id) : 0;
+    const prevGid = toNum(pa.lastKnownGuildId, 0);
+    if (curGid > 0) {
+      if (prevGid !== curGid) {
+        pa.lastKnownGuildId = curGid;
+        store.savePlayer(p);
+      }
+      continue;
+    }
+    if (prevGid > 0) {
+      const socialDb = readSocialDb(store);
+      const guildStillExists = Boolean(socialDb?.guilds && socialDb.guilds[String(prevGid)]);
+      const leaveType = guildStillExists ? 1 : 2;
+      pa.lastLeaveSec = Math.max(0, asInt(sec, 0));
+      pa.lastLeaveType = leaveType;
+      pa.lastKnownGuildId = 0;
+      store.savePlayer(p);
+      pushed += pushGuildLeaveNotification(hub, pid, pa.lastLeaveSec, leaveType);
+    }
+  }
+  return pushed;
 }
 
 export function readGuildMembers(store, guild, socialDb) {

@@ -36,6 +36,7 @@ import {
   cycleBounds,
   seededRand,
 } from "./land-common.js";
+import { simulateBattle } from "../battle/engine.js";
 
 const STAGE_ID = 1;
 const MAX_LOGS = 20;
@@ -391,7 +392,23 @@ function settleJxjzBattle(ctx, db, st) {
   const seed = `${nowSec(ctx)}:${brief.id}:${st.winCount}:${st.failCount}`;
   const enemy = st.matchEnemy || buildEnemyPreview(ctx, st, seed);
   const selfFc = totalLineupFc(st, brief.fc);
-  const win = simulateBattleWin(selfFc, enemy.enemyFc, seed);
+  const selfActiveHeroesEarly = st.heroes.filter((h) => toNum(h.p2o3s, 0) > 0);
+  const selfLineupEarly = selfActiveHeroesEarly.length > 0 ? selfActiveHeroesEarly : st.heroes.slice(0, 3);
+  const simSeed = Math.abs(seed.split("").reduce((acc, ch) => ((acc * 31) + ch.charCodeAt(0)) | 0, 7)) || 1;
+  const sim = simulateBattle({
+    player: ctx.player,
+    config: ctx.config,
+    atkHeroes: selfLineupEarly.length > 0 ? selfLineupEarly : undefined,
+    atkFc: Math.max(1000, selfFc),
+    enemyFc: Math.max(1000, enemy.enemyFc),
+    enemyName: enemy.enemyName,
+    enemyId: enemy.enemyId,
+    battleType: 31714,
+    maxRounds: 20,
+    seed: simSeed,
+    saveReplay: false,
+  });
+  const win = sim ? sim.win : simulateBattleWin(selfFc, enemy.enemyFc, seed);
 
   const oldStep = st.stageStep || 11;
   const oldHonour = st.stageHonour || 0;
@@ -599,8 +616,8 @@ function settleJxjzBattle(ctx, db, st) {
     emy_rank: oldRank,
     emy_score: oldHonour,
     flag: 1,
-    r2o3und_max: 20,
-    r2o3und_end: 3,
+    r2o3und_max: clampInt(toNum(sim?.roundMax, 20), 1, 30),
+    r2o3und_end: clampInt(toNum(sim?.roundEnd, 3), 1, 30),
     now_score: st.stageHonour,
     old_score: oldHonour,
   };
@@ -1018,7 +1035,7 @@ export function createJxjzHandlers(protocol) {
           s2e3lf_fc: toInt64Str(selfFc),
           s2e3lf_name: brief.name,
           s2e3lf_step: st.stageStep,
-          s2e3lf_officer: 0,
+          s2e3lf_officer: Math.max(1, toNum(ctx.player?.state?.economy?.officer?.level, 1)),
           s2e3lf_show: buildShowStr(ctx.player),
           c2o3de: 1,
           m2s3g: "ok",

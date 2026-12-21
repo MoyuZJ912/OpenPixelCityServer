@@ -20,6 +20,7 @@ import {
   toNum,
   weekKey,
 } from "../ext-helpers.js";
+import { simulateBattle } from "../battle/engine.js";
 
 const DEFAULT_PATH = "systems/slg/war-b.js";
 const GLOBAL_SYS_UID = "__xk_slg_war_b_system__";
@@ -153,7 +154,7 @@ function syncPlayerToDb(ctx, kd, st) {
     failCnt: toNum(st.failCnt, 0),
     serverId: 1,
     shows: getShows(ctx.player),
-    officer: 0,
+    officer: Math.max(1, toNum(ctx.player?.state?.economy?.officer?.level, 1)),
   };
 }
 
@@ -231,7 +232,7 @@ function pickOpponent(ctx, kd, st, cfg) {
     winCnt: 1,
     failCnt: 1,
     shows: [],
-    officer: 0,
+    officer: 1,
   };
 }
 
@@ -264,7 +265,23 @@ function resolveBattle(ctx, protocol, acc, db, kd, st, cfg, campType) {
   const oppShows = Array.isArray(opp.shows) ? opp.shows : [];
   const oldRank = findRank(kd, st.race, brief.id) || 1;
   const oldScore = toNum(st.score, 1000);
-  const win = brief.fc >= opp.fc * 0.9;
+  const oppPlayer = (!opp.isRobot && typeof ctx.store?.getPlayer === "function")
+    ? ctx.store.getPlayer(opp.id)
+    : null;
+  const maxRounds = toNum(cfgVal(cfg.consts, "m2a3x_round", 15), 15);
+  const sim = simulateBattle({
+    player: ctx.player,
+    config: ctx.config,
+    defPlayer: oppPlayer && oppPlayer.state?.core?.heroes?.list?.length ? oppPlayer : undefined,
+    atkFc: Math.max(1000, brief.fc),
+    enemyFc: Math.max(1000, opp.fc),
+    enemyName: opp.name,
+    enemyId: opp.id,
+    battleType: campType || 19,
+    maxRounds,
+    seed: (toNum(kd.nextReplayId, 1) * 4099 + brief.id) >>> 0,
+  });
+  const win = sim ? sim.win : (brief.fc >= opp.fc * 0.9);
   const minScore = toNum(cfgVal(cfg.consts, "m2i3n_score", 800), 800);
   const winDelta = toNum(cfgVal(cfg.consts, "w2i3n_score", 20), 20);
   const failDelta = toNum(cfgVal(cfg.consts, "f2a3il_score", -15), -15);
@@ -299,16 +316,18 @@ function resolveBattle(ctx, protocol, acc, db, kd, st, cfg, campType) {
     c2a3mpType: campType || 19,
     r2e3sult: win ? 1 : 2,
     u2n3it_list: [
-      { g2r3oup: 1, f2c: toInt64Str(brief.fc), h2e3ro_list: [], b2e3ast: [], l2o3vers: [] },
-      { g2r3oup: 2, f2c: toInt64Str(opp.fc), h2e3ro_list: [], b2e3ast: [], l2o3vers: [] },
+      { g2r3oup: 1, f2c: toInt64Str(sim?.atkFc || brief.fc), h2e3ro_list: [], b2e3ast: [], l2o3vers: [] },
+      { g2r3oup: 2, f2c: toInt64Str(sim?.defFc || opp.fc), h2e3ro_list: [], b2e3ast: [], l2o3vers: [] },
     ],
-    o2b3jects: [
-      { i2d: toInt64Str(brief.id), g2r3oup: 1, s2e3rver_id: 1, n2a3me: brief.name, s2e3x: brief.sex, h2e3ros: [], s2h3ow: getShows(ctx.player), r2e3lation: 0 },
-      { i2d: toInt64Str(opp.id), g2r3oup: 2, s2e3rver_id: opp.serverId, n2a3me: opp.name, s2e3x: 1, h2e3ros: [], s2h3ow: oppShows, r2e3lation: 0 },
-    ],
-    p2_3stat: [],
-    r2o3und_end: 3,
-    r2o3und_max: toNum(cfgVal(cfg.consts, "m2a3x_round", 15), 15),
+    o2b3jects: Array.isArray(sim?.o2b3jects) && sim.o2b3jects.length >= 2
+      ? sim.o2b3jects.map((o, i) => ({ ...o, s2h3ow: i === 0 ? getShows(ctx.player) : oppShows }))
+      : [
+          { i2d: toInt64Str(brief.id), g2r3oup: 1, s2e3rver_id: 1, n2a3me: brief.name, s2e3x: brief.sex, h2e3ros: [], s2h3ow: getShows(ctx.player), r2e3lation: 0 },
+          { i2d: toInt64Str(opp.id), g2r3oup: 2, s2e3rver_id: opp.serverId, n2a3me: opp.name, s2e3x: 1, h2e3ros: [], s2h3ow: oppShows, r2e3lation: 0 },
+        ],
+    p2_3stat: Array.isArray(sim?.p2_3stat) ? sim.p2_3stat : [],
+    r2o3und_end: clampInt(toNum(sim?.roundEnd, 3), 1, 30),
+    r2o3und_max: clampInt(toNum(sim?.roundMax, maxRounds), 1, 30),
   };
 
   const resultPayload = {
@@ -338,7 +357,7 @@ function resolveBattle(ctx, protocol, acc, db, kd, st, cfg, campType) {
     a2t3k_score: newScore,
     a2t3k_score_change: newScore - oldScore,
     a2t3k_show: getShows(ctx.player),
-    a2t3k_officer: 0,
+    a2t3k_officer: Math.max(1, toNum(ctx.player?.state?.economy?.officer?.level, 1)),
     d2e3f_is_robot: opp.isRobot,
     d2e3f_id: toInt64Str(opp.id),
     d2e3f_server_id: opp.serverId,
@@ -387,6 +406,21 @@ function resolveBattle(ctx, protocol, acc, db, kd, st, cfg, campType) {
       c2u3r_rank: newRank,
       c2u3r_score: newScore,
     });
+  }
+  // 跨服段位战实时通知在线被挑战玩家（21702 积分/排名变更 + 21709 新战报）
+  if (!opp.isRobot && ctx.hub && typeof ctx.hub.sendToPlayer === "function" && opp.id !== brief.id) {
+    if (protocol?.s1toc2?.has(21702)) {
+      ctx.hub.sendToPlayer(opp.id, 21702, fillReply(protocol, 21702, {
+        r2a3ce: st.race,
+        l2a3st_rank: opp.rank,
+        l2a3st_score: toNum(opp.score, 1000),
+        c2u3r_rank: oppNewRank,
+        c2u3r_score: oppNewScore,
+      }));
+    }
+    if (protocol?.s1toc2?.has(21709)) {
+      ctx.hub.sendToPlayer(opp.id, 21709, fillReply(protocol, 21709, { l2o3g_list: [logEntry] }));
+    }
   }
   return resultPayload;
 }
@@ -669,4 +703,22 @@ export function buildKfdanHandlers({ protocol }) {
       },
     },
   ];
+}
+
+export function runWarBWeekTick(tickCtx) {
+  const { store, protocol, hub } = tickCtx || {};
+  if (!store || !protocol) return;
+  const { acc, db } = loadWarBDb(store);
+  const wKey = weekKey(toNum(tickCtx.nowMs, Date.now()));
+  if (db.kfdan && db.kfdan.seasonKey !== wKey) {
+    db.kfdan.seasonKey = wKey;
+    db.kfdan.players = {};
+    db.kfdan.logs = [];
+    db.kfdan.replays = {};
+    saveGlobalDb(store, acc);
+    if (hub && typeof hub.broadcast === "function" && protocol.s1toc2.has(21700)) {
+      const seasonEnd = Math.floor(toNum(tickCtx.nowSec, Math.floor(Date.now() / 1000)) / WEEK_SEC) * WEEK_SEC + WEEK_SEC;
+      hub.broadcast(21700, fillReply(protocol, 21700, { i2s3_open: 1, r2a3ce: 0, o2v3er_time: seasonEnd, s2t3ate: 0 }));
+    }
+  }
 }

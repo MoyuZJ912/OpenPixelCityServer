@@ -134,7 +134,12 @@ function computeMedalInfo(config, guild, socialDb, store, pa, selfPlayer) {
   const mCfg = readConfig(config, "g4u5ild_medal_cfg") || {};
   const medals = Object.values(mCfg?.[2] || {});
   const levels = Object.values(mCfg?.[3] || {});
-  const members = guild ? readGuildMembers(store, guild, socialDb) : [{ playerId: safePlayerBrief(selfPlayer).id, level: safePlayerBrief(selfPlayer).level, fc: safePlayerBrief(selfPlayer).fc, weekVal: 0, player: selfPlayer }];
+  const claims = Array.isArray(pa?.medalClaims) ? pa.medalClaims : [];
+  const members = guild
+    ? readGuildMembers(store, guild, socialDb)
+    : selfPlayer
+      ? [{ playerId: safePlayerBrief(selfPlayer).id, level: safePlayerBrief(selfPlayer).level, fc: safePlayerBrief(selfPlayer).fc, weekVal: 0, player: selfPlayer }]
+      : [];
   const out = [];
   for (const m of medals) {
     const mid = asInt(m?.i2d, 0);
@@ -161,7 +166,7 @@ function computeMedalInfo(config, guild, socialDb, store, pa, selfPlayer) {
         n2u3m: clampInt(count, 0, 127),
         v2a3l: Math.max(0, maxVal),
       });
-      if (pa.medalClaims.includes(rid)) claimed.push({ i2d: clampInt(rid, 0, 32767) });
+      if (claims.includes(rid)) claimed.push({ i2d: clampInt(rid, 0, 32767) });
     }
     out.push({
       m2e3dal_id: clampInt(mid, 0, 32767),
@@ -514,7 +519,10 @@ export function buildArmyTechJadeHandlers(protocol) {
       status: "implemented",
       note: "读取军团勋章进度与已领取奖励（基于公会成员数据计算）",
       fn: (ctx) => {
-        if (!ctx.player) return fillReply(protocol, 15400, { l2i3st: [] });
+        if (!ctx.player) {
+          // Client bc1fzinzitMedalRedf dereferences bc1vrZeZFward.indexOf even when empty/missing.
+          return fillReply(protocol, 15400, { l2i3st: computeMedalInfo(ctx.config, null, null, ctx.store, null, null) });
+        }
         const { guild, socialDb } = readGuildOfPlayer(ctx.store, ctx.player);
         const pa = ensurePlayerArmy(ctx.player, ctx);
         const list = computeMedalInfo(ctx.config, guild, socialDb, ctx.store, pa, ctx.player);

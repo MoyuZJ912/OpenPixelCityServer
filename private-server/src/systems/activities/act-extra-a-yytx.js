@@ -18,6 +18,8 @@ import {
   todayKey,
   toInt64Str,
 } from "../ext-helpers.js";
+import { ensureCore, fromInt64, heroPower } from "../core/state.js";
+import { simulateBattle } from "../battle/engine.js";
 
 const SYS_UID = "__xk_act_extra_a_system__";
 const DB_FIELD = "actExtraADb";
@@ -405,6 +407,20 @@ function pickDanDrop(cfg, seed) {
   return ids[Math.abs(seed) % Math.min(6, ids.length)];
 }
 
+function buildScaledDefHeroes(defPlayer, targetFc, config) {
+  if (!defPlayer) return null;
+  const list = ensureCore(defPlayer, config)?.core?.heroes?.list;
+  if (!Array.isArray(list) || list.length === 0) return null;
+  const slice = list.slice(0, 6);
+  const fcs = slice.map((h) => Math.max(100, fromInt64(h?.f2c, 0) || heroPower(h || {}, config)));
+  const rawTotal = fcs.reduce((s, v) => s + v, 0);
+  if (targetFc > rawTotal && rawTotal > 0) {
+    const ratio = targetFc / rawTotal;
+    return slice.map((h, i) => ({ ...h, f2c: Math.max(100, Math.round(fcs[i] * ratio)) }));
+  }
+  return slice;
+}
+
 function resolveBattle(ctx, protocol, st, cfg, target, isSkip, isRevenge) {
   const cost = Math.max(1, getRaidCfgVal(cfg, "battle_energy_loss", 5));
   if (asInt(st.energy, 0) < cost) {
@@ -412,7 +428,30 @@ function resolveBattle(ctx, protocol, st, cfg, target, isSkip, isRevenge) {
   }
   const brief = safePlayerBrief(ctx.player);
   const enemyFc = Math.max(1, asInt(target.fc, 1000));
-  const win = brief.fc >= Math.floor(enemyFc * 0.9);
+  const targetPid = asInt(target.player_id, 0);
+  const isRobot = asInt(target.robot, 1) !== 0;
+  const defPlayer = !isRobot && targetPid > 0 && ctx.store && typeof ctx.store.getPlayer === "function"
+    ? ctx.store.getPlayer(targetPid)
+    : null;
+  const defHeroes = buildScaledDefHeroes(defPlayer, enemyFc, ctx.config);
+
+  const { acc, ydb } = syncGlobalRank(ctx, st);
+  const replayId = ydb.nextReplayId++;
+  const maxRounds = Math.max(1, getRaidCfgVal(cfg, "round_max", 15));
+  const sim = simulateBattle({
+    player: ctx.player,
+    config: ctx.config,
+    atkFc: Math.max(100, brief.fc),
+    defPlayer: defPlayer || undefined,
+    defHeroes: defHeroes || undefined,
+    enemyFc,
+    enemyId: targetPid > 0 ? targetPid : 9000001,
+    enemyName: target.name || "守卫",
+    playId: replayId,
+    battleType: 0,
+    maxRounds,
+  });
+  const win = sim.win;
   const baseWinScore = Math.max(100, Math.min(
     getRaidCfgVal(cfg, "battle_max_score", 1000),
     asInt(target.add_score, getRaidCfgVal(cfg, "battle_score_per", 800)),
@@ -437,10 +476,9 @@ function resolveBattle(ctx, protocol, st, cfg, target, isSkip, isRevenge) {
   }
   grantItems(ctx, rewards);
 
-  const { acc, ydb } = syncGlobalRank(ctx, st);
+  syncGlobalRank(ctx, st);
   const logIdx = ydb.nextLogIdx++;
   if (ydb.nextLogIdx > 32000) ydb.nextLogIdx = 1;
-  const replayId = ydb.nextReplayId++;
 
   const rewardProto = rewards.map((r) => ({ base_id: r.id, num: r.num }));
   const logEntry = {
@@ -494,13 +532,13 @@ function resolveBattle(ctx, protocol, st, cfg, target, isSkip, isRevenge) {
       score: toInt64Str(st.score),
       change_score: toInt64Str(changeScore),
       reward: rewardProto,
-      replay_id: toInt64Str(replayId),
+      replay_id: toInt64Str(sim.playId),
       battle_type: 0,
       result: win ? 1 : 2,
-      round_end: win ? 3 : 5,
-      round_max: getRaidCfgVal(cfg, "round_max", 15),
-      objects: [],
-      p_stat: [],
+      round_end: sim.roundEnd,
+      round_max: sim.roundMax,
+      objects: sim.o2b3jects,
+      p_stat: sim.p2_3stat,
       is_skip: isSkip ? 1 : 0,
     }));
   }
@@ -580,8 +618,8 @@ export function buildYytxHandlers(protocol) {
     },
     {
       id: 18204,
-      status: "partial",
-      note: "yytx attack enemy using simplified FC-ratio battle resolution",
+      status: "implemented",
+      note: "yytx attack enemy via simulateBattle() with real replay objects, p_stat, global rank and logs",
       fn: (ctx) => {
         const data = ctx.data || {};
         const index = asInt(data.index, 0);
@@ -639,8 +677,8 @@ export function buildYytxHandlers(protocol) {
     },
     {
       id: 18207,
-      status: "partial",
-      note: "yytx revenge/log attack using simplified FC-ratio battle resolution",
+      status: "implemented",
+      note: "yytx revenge/log attack via simulateBattle() with real replay objects, p_stat, global rank and logs",
       fn: (ctx) => {
         const data = ctx.data || {};
         const index = asInt(data.index, 0);
@@ -995,4 +1033,48 @@ export function buildYytxHandlers(protocol) {
       },
     },
   ];
+}
+
+export function registerYytxJobs(scheduler, deps = {}) {
+  if (!scheduler || typeof scheduler.registerJob !== "function") return;
+  scheduler.registerJob("act-extra-a:yytx-daily-reset", {
+    onDay: (tickCtx) => {
+      const store = tickCtx.store || deps.store;
+      const config = tickCtx.config || deps.config;
+      const hub = tickCtx.hub || deps.hub;
+      const protocol = tickCtx.protocol || deps.protocol;
+      if (!store) return;
+      const ms = tickCtx.nowMs || Date.now();
+      const cfg = readConfig(config, "raid_cfg") || {};
+      const { acc, ydb } = getDb(store);
+      if (ydb.lastDailyReset === tickCtx.dayKey) return;
+      ydb.lastDailyReset = tickCtx.dayKey;
+      for (const p of Object.values(ydb.players || {})) {
+        if (p && p.day_key !== tickCtx.dayKey) p.energy_spent_daily = 0;
+      }
+      for (const g of Object.values(ydb.guilds || {})) {
+        if (g && g.day_key !== tickCtx.dayKey) g.energy_spent_daily = 0;
+      }
+      saveGlobalDb(store, acc);
+      if (hub && typeof hub.forEachOnline === "function") {
+        hub.forEachOnline((session) => {
+          const { st } = ensureYytxState(session.player, cfg, ms, config);
+          st.dayKey = tickCtx.dayKey;
+          st.dailyScore = 0;
+          st.energySpentDaily = 0;
+          st.chargeScoreDaily = 0;
+          st.tasksClaimed = {};
+          st.lastHookMs = ms;
+          for (const g of DEFAULT_GIFTS) {
+            if (g.reset_type === 1) delete st.giftBought[String(g.gift_id)];
+          }
+          store.savePlayer(session.player);
+          if (protocol && typeof hub.sendToPlayer === "function") {
+            const reply = buildPlayerInfoReply(protocol, { player: session.player, config, now: ms }, st, cfg, ydb);
+            hub.sendToPlayer(session.player.id, 18201, reply);
+          }
+        });
+      }
+    },
+  });
 }

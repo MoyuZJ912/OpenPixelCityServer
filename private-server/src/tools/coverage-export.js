@@ -196,7 +196,7 @@ function fieldSummary(fields) {
 export async function collectCoverage(options = {}) {
   const serverRoot = path.resolve(options.serverRoot || DEFAULT_SERVER_ROOT);
   const projectRoot = path.resolve(options.projectRoot || DEFAULT_PROJECT_ROOT);
-  const protoPath = path.resolve(options.protocolPath || path.join(projectRoot: "<game-root>", "_meta", "xkpro.decoded.json"));
+  const protoPath = path.resolve(options.protocolPath || path.join(projectRoot, "_meta", "xkpro.decoded.json"));
   const usagePath = path.resolve(options.usagePath || DEFAULT_USAGE_PATH);
   const groupPath = path.resolve(options.groupPath || DEFAULT_GROUP_PATH);
   const log = typeof options.log === "function" ? options.log : () => {};
@@ -301,7 +301,7 @@ export async function collectCoverage(options = {}) {
   const { createDispatcher, defaultForFields, normalizeFields } = dispatchImport.mod;
   const makeDispatcher = () => createDispatcher({ protocol, store, config, log });
   let dispatch = makeDispatcher();
-  const deps = { store, config, protocol, projectRoot: "<game-root>", log };
+  const deps = { store, config, protocol, projectRoot, log };
 
   // ---------- 5. registerAll（失败时逐组回退） ----------
   const registration = {
@@ -366,14 +366,14 @@ export async function collectCoverage(options = {}) {
   // ---------- 6. usage / group assignment ----------
   let usageRaw = {};
   try {
-    usageRaw = JSON.parse(fs.readFileSync(usagePath: "integration/protocol-usage.json", "utf8"));
+    usageRaw = JSON.parse(fs.readFileSync(usagePath, "utf8"));
   } catch (e) {
     warnings.push(`usage 文件不可用: ${usagePath}: ${e.message}`);
   }
   const groupOf = new Map();
   let groupAssignment = null;
   try {
-    groupAssignment = JSON.parse(fs.readFileSync(groupPath: "integration/protocol-usage/group-assignment.json", "utf8"));
+    groupAssignment = JSON.parse(fs.readFileSync(groupPath, "utf8"));
     for (const [g, ids] of Object.entries(groupAssignment.groups || {})) {
       for (const id of ids || []) groupOf.set(Number(id), g);
     }
@@ -494,7 +494,7 @@ async function main() {
   let result;
   try {
     result = await collectCoverage({
-      projectRoot: "<game-root>",
+      projectRoot,
       serverRoot: arg("server-root", DEFAULT_SERVER_ROOT),
       usagePath: arg("usage", DEFAULT_USAGE_PATH),
       groupPath: arg("groups", DEFAULT_GROUP_PATH),

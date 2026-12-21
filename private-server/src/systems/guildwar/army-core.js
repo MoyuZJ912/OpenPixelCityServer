@@ -7,9 +7,11 @@ import {
   parseGoodsStr,
   spendItems,
 } from "../ext-helpers.js";
+import { simulateBattle } from "../battle/engine.js";
 import {
   ARMY_PATH,
   asInt,
+  buildScaledEngineHeroes,
   bumpSalaryTask,
   clampInt,
   dungeonStageMaxHp,
@@ -17,6 +19,7 @@ import {
   ensurePlayerArmy,
   guildConst,
   loadArmyDb,
+  notifyGuild,
   nowMs,
   nowSec,
   persistBoth,
@@ -24,6 +27,7 @@ import {
   readConfig,
   readGuildMembers,
   readGuildOfPlayer,
+  readSocialDb,
   safePlayerBrief,
   savePlayer,
   snapshotBrief,
@@ -36,7 +40,7 @@ function bargainCfg(config) {
   return readConfig(config, "guild_bargain_cfg") || {};
 }
 
-function pickBargainShopId(config, requested) {
+export function pickBargainShopId(config, requested) {
   const table = bargainCfg(config)?.[2] || {};
   const id = asInt(requested, 0);
   if (id > 0 && table[String(id)]) return id;
@@ -269,12 +273,14 @@ export function buildArmyCoreHandlers(protocol) {
         const ga = ensureGuildArmy(db, guild.id, ctx);
         const b = ensureBargainSession(ga, ctx.config, ctx, ctx.data?.shop_id);
         const brief = safePlayerBrief(ctx.player);
+        const maxTimes = Math.max(1, asInt(bargainCfg(ctx.config)?.[1]?.m2a3x_times?.v2a3lue, 1));
+        const mySlashCount = b.players.filter((p) => toNum(p.playerId) === brief.id).length;
         const existing = b.players.find((p) => toNum(p.playerId) === brief.id);
-        if (existing) {
+        if (mySlashCount >= maxTimes) {
           return fillReply(protocol, 13201, {
             code: 0,
             msg: "今日已砍价",
-            bargain_price: asInt(existing.amount, 0),
+            bargain_price: asInt(existing?.amount, 0),
           });
         }
         const minPrice = Math.max(1, Math.floor(b.origPrice * 0.2));
@@ -285,6 +291,22 @@ export function buildArmyCoreHandlers(protocol) {
         b.players.push({ playerId: brief.id, name: brief.name, amount: slash, time: nowSec(ctx) });
         bumpSalaryTask(pa, 5, 1);
         persistBoth(ctx, acc);
+        const { socialDb } = readGuildOfPlayer(ctx.store, ctx.player);
+        const members = readGuildMembers(ctx.store, guild, socialDb);
+        notifyGuild(ctx, guild.id, 13200, {
+          shop_id: b.shopId,
+          price: b.curPrice,
+          state: 0,
+          number: members.length || 1,
+          end_time: b.endTime,
+          bargain_player: b.players.map((p, idx) => ({
+            rank: idx + 1,
+            player_id: toNum(p.playerId),
+            name: p.name || "",
+            bargain_price: Math.max(0, asInt(p.amount, 0)),
+            time: Math.max(0, asInt(p.time, 0)),
+          })),
+        }, { excludePlayerId: brief.id });
         return fillReply(protocol, 13201, { code: 1, msg: "ok", bargain_price: slash });
       },
     },
@@ -375,6 +397,19 @@ export function buildArmyCoreHandlers(protocol) {
         const b = ensureBargainSession(ga, ctx.config, ctx);
         b.lastRemindSec = nowSec(ctx);
         persistBoth(ctx, acc);
+        const brief = safePlayerBrief(ctx.player);
+        const { socialDb } = readGuildOfPlayer(ctx.store, ctx.player);
+        const done = new Set(b.players.map((p) => toNum(p.playerId)));
+        const pending = readGuildMembers(ctx.store, guild, socialDb).filter((m) => !done.has(m.playerId));
+        notifyGuild(ctx, guild.id, 13205, { code: 1, msg: "remind" }, { excludePlayerId: brief.id });
+        if (pending.length > 0 && ctx.hub && typeof ctx.hub.sendToPlayers === "function") {
+          ctx.hub.sendToPlayers(
+            pending.map((m) => m.playerId),
+            13203,
+            { no_bargain_player: pending.map((m) => ({ player_id: m.playerId, name: m.name, time: m.lastLogin })) },
+            { excludePlayerId: brief.id },
+          );
+        }
         return fillReply(protocol, 13205, { code: 1, msg: "ok" });
       },
     },
@@ -502,6 +537,9 @@ export function buildArmyCoreHandlers(protocol) {
         if (ga.mails.length > 50) ga.mails.length = 50;
         pa.dailyMailSent += 1;
         persistBoth(ctx, acc);
+        const socialCount = Array.isArray(guild.mails) ? guild.mails.length : 0;
+        const totalMails = clampInt(socialCount + ga.mails.length, 0, 255);
+        notifyGuild(ctx, guild.id, 15322, { c2o3unt: totalMails }, { excludePlayerId: brief.id });
         return fillReply(protocol, 15334, { r2e3s: 1, m2s3g: "ok" });
       },
     },
@@ -612,15 +650,45 @@ export function buildArmyCoreHandlers(protocol) {
           return fillReply(protocol, 15361, { c2o3de: 0, m2s3g: "关卡进度不匹配", t2i3mes: pa.dungeon.usedTimes });
         }
         const brief = safePlayerBrief(ctx.player);
-        const hurt = Math.max(15000, Math.floor(brief.fc * 2.5 + brief.level * 500));
-        recordDungeonHit(dgn, ctx.player, hurt, ctx, ctx.config);
         const stageRow = dungeonStageRow(ctx.config, stageId);
+        const sim = simulateBattle({
+          player: ctx.player,
+          config: ctx.config,
+          atkHeroes: buildScaledEngineHeroes(ctx.player, brief.fc, ctx.config),
+          atkFc: brief.fc,
+          enemyId: stageId,
+          enemyFc: Math.max(5000, Math.round(dgn.maxHp * 0.45)),
+          monId: asInt(stageRow?.m2o3n_model, 103020),
+          enemyName: stageRow?.n2a3me || `第${stageId}关`,
+          isBoss: true,
+          maxRounds: 15,
+          seed: brief.id * 1009 + stageId * 31 + (pa.dungeon.usedTimes + 1) * 17,
+          battleType: 5,
+        });
+        const baseFloor = Math.max(15000, Math.floor(brief.fc * 1.1 + brief.level * 250));
+        const hurt = Math.max(baseFloor, sim.totalDamageDealt > 0 ? Math.round(sim.totalDamageDealt * 5) : Math.floor(brief.fc * 2.5 + brief.level * 500));
+        const killed = recordDungeonHit(dgn, ctx.player, hurt, ctx, ctx.config);
         const reward = parseGoodsStr(stageRow?.b2a3ttle_gain || "{20140101,5},{10,3000}");
         if (reward.length) grantItems(ctx, reward);
         pa.dungeon.usedTimes += 1;
         pa.dungeon.totalHurt = toNum(pa.dungeon.totalHurt) + hurt;
         bumpSalaryTask(pa, 3, 1);
         persistBoth(ctx, acc);
+        const socialDb = readSocialDb(ctx.store);
+        const ranks = buildDungeonRankList(dgn.ranks, ctx.store, socialDb);
+        notifyGuild(ctx, guild.id, 15360, {
+          c2u3r_id: dgn.curId,
+          h2p: dgn.hp,
+          m2a3x_hp: dgn.maxHp,
+          i2s3_skip: dgn.curId > 1 ? 1 : 0,
+          r2a3nk_list: ranks,
+          t2i3mes: 0,
+          b2u3y_times: 0,
+          d2u3n_reward: [],
+        }, { excludePlayerId: brief.id });
+        if (killed) {
+          notifyGuild(ctx, guild.id, 15367, { p2a3ss_log: dgn.passLog.slice(0, 15) }, { excludePlayerId: brief.id });
+        }
         return fillReply(protocol, 15361, { c2o3de: 1, m2s3g: "ok", t2i3mes: pa.dungeon.usedTimes });
       },
     },
@@ -645,7 +713,7 @@ export function buildArmyCoreHandlers(protocol) {
         const stageId = asInt(dgn.curId, 1);
         const brief = safePlayerBrief(ctx.player);
         const hurt = Math.max(12000, Math.floor(brief.fc * 2 + brief.level * 400));
-        recordDungeonHit(dgn, ctx.player, hurt, ctx, ctx.config);
+        const killed = recordDungeonHit(dgn, ctx.player, hurt, ctx, ctx.config);
         const stageRow = dungeonStageRow(ctx.config, stageId);
         const reward = parseGoodsStr(stageRow?.b2a3ttle_gain || "{20140101,5},{10,3000}");
         if (reward.length) grantItems(ctx, reward);
@@ -653,6 +721,21 @@ export function buildArmyCoreHandlers(protocol) {
         pa.dungeon.totalHurt = toNum(pa.dungeon.totalHurt) + hurt;
         bumpSalaryTask(pa, 3, 1);
         persistBoth(ctx, acc);
+        const socialDb = readSocialDb(ctx.store);
+        const ranks = buildDungeonRankList(dgn.ranks, ctx.store, socialDb);
+        notifyGuild(ctx, guild.id, 15360, {
+          c2u3r_id: dgn.curId,
+          h2p: dgn.hp,
+          m2a3x_hp: dgn.maxHp,
+          i2s3_skip: dgn.curId > 1 ? 1 : 0,
+          r2a3nk_list: ranks,
+          t2i3mes: 0,
+          b2u3y_times: 0,
+          d2u3n_reward: [],
+        }, { excludePlayerId: brief.id });
+        if (killed) {
+          notifyGuild(ctx, guild.id, 15367, { p2a3ss_log: dgn.passLog.slice(0, 15) }, { excludePlayerId: brief.id });
+        }
         return fillReply(protocol, 15364, { c2o3de: 1, m2s3g: "ok" });
       },
     },
@@ -741,11 +824,11 @@ export function buildArmyCoreHandlers(protocol) {
       },
     },
 
-    // 15369: Guild leave / kick notification state
+    // 15369: Guild leave / kick notification state + live hub push
     {
       id: 15369,
-      status: "partial",
-      note: "客户端原为服务端推送离帮/被踢通知（social/index.js 独立处理退帮）；此处检测公会归属变化并返回最近一次离帮状态",
+      status: "implemented",
+      note: "检测公会离帮/被踢/解散状态并通过 ctx.hub.sendToPlayer 实时推送 15369（调度器周期巡检在线玩家）",
       fn: (ctx) => {
         if (!ctx.player) return fillReply(protocol, 15369, { t2i3me: 0, t2y3pe: 0 });
         const pa = ensurePlayerArmy(ctx.player, ctx);

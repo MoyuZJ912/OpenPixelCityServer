@@ -18,6 +18,8 @@ import {
 import { loadConfigs } from "../../src/config/index.js";
 import { createStore } from "../../src/storage/index.js";
 import { createDispatcher } from "../../src/systems/dispatch.js";
+import { createSessionHub } from "../../src/ws/hub.js";
+import { createScheduler } from "../../src/systems/scheduler.js";
 import gwar from "../../src/systems/guildwar/gwar.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -50,9 +52,11 @@ function makeTempDir(t) {
 
 async function openEnv(dataDir, config = realConfig) {
   const store = createStore({ dataDir, log: () => {} });
-  const dispatch = createDispatcher({ protocol, store, config, log: () => {} });
-  await gwar.register(dispatch, { protocol, store, config, log: () => {} });
-  return { store, dispatch };
+  const hub = createSessionHub({ protocol, store, log: () => {} });
+  const scheduler = createScheduler({ log: () => {}, ctx: { store, config, protocol, hub } });
+  const dispatch = createDispatcher({ protocol, store, config, hub, scheduler, log: () => {} });
+  await gwar.register(dispatch, { protocol, store, config, hub, scheduler, log: () => {} });
+  return { store, hub, scheduler, dispatch };
 }
 
 function createPlayer(env, uid, name, level = 30) {
@@ -523,4 +527,89 @@ test("deleted-role, disbanded-guild, corrupt-record, cross-guild isolation, and 
   const outWar = (await call(env, sOut, 15601)).reply;
   assert.equal(int64Val(outWar.o2b3ject_list[0].g2u3ild_id), 0);
   assert.equal(outWar.o2b3ject_list[0].c2u3r_atk, 0);
+});
+
+test("gwar hub real-time pushes, simulateBattle outputs, and daily/weekly scheduler settlement", async (t) => {
+  const dir = makeTempDir(t);
+  const env = await openEnv(dir);
+  assert.ok(env.scheduler.listJobs().includes("gwar-daily-weekly-settlement"), "gwar scheduler job must be registered");
+
+  const p1 = createPlayer(env, "gw1", "战团长", 50);
+  const p2 = createPlayer(env, "gw2", "战团员", 45);
+  seedSocialGuild(env, 123, "苍穹卫队", [p1, p2]);
+  const s1 = makeSession(env.store, p1.id);
+  const s2 = makeSession(env.store, p2.id);
+  env.hub.attach(s1);
+  env.hub.attach(s2);
+
+  const s2Pushes = [];
+  const origS2Send = s2.send.bind(s2);
+  s2.send = (id, data) => {
+    const sFields = protocol.s1toc2.get(id);
+    assert.ok(sFields, `Missing s1toc2 schema for pushed ${id}`);
+    const bytes = encodeFields(sFields, data);
+    const frame = buildSCFrame(id, bytes);
+    assert.equal(parseSCFrame(frame)?.id, id, `SC round-trip failed for pushed ${id}`);
+    s2Pushes.push({ id, data });
+    origS2Send(id, data);
+  };
+
+  // 1) Guild Boss challenge -> real simulateBattle o2b3jects/p2_3stat/round_end + live 15406/15408 guild push
+  const b1 = await call(env, s1, 15409);
+  const bPush = b1.all.find((m) => m.id === 15410)?.data;
+  assert.ok(bPush, "expected 15410 push");
+  assert.equal(bPush.o2b3jects.length, 2);
+  assert.equal(bPush.o2b3jects[1].h2e3ros[0].b2o3ss, 1);
+  assert.ok(bPush.p2_3stat.length >= 2);
+  assert.ok(bPush.round_end >= 1 && bPush.round_end <= bPush.round_max);
+  assert.ok(bPush.a2w3ards.length >= 1, "first daily hit grants reward");
+  assert.ok(s2Pushes.some((m) => m.id === 15406), "expected live 15406 push to guildmate");
+  assert.ok(s2Pushes.some((m) => m.id === 15408), "expected live 15408 push to guildmate");
+  // Official daily_award_times = 2 -> 3rd hit gives no per-hit award
+  await call(env, s1, 15409);
+  const b3 = (await call(env, s1, 15409)).all.find((m) => m.id === 15410)?.data;
+  assert.equal(b3.a2w3ards.length, 0, "3rd hit should respect daily_award_times=2");
+  const p1ReplayBucket = env.store.getPlayer(p1.id).state.miscExt?.battle?.replays || {};
+  assert.ok(Object.keys(p1ReplayBucket).length >= 3, "expected boss battle replays saved by simulateBattle");
+
+  // 2) Guild War trial must NOT push guild logs; formal attack & save trial MUST push 15605/15609
+  s2Pushes.length = 0;
+  const tryRes = await call(env, s1, 15606, { p2o3int_id: 30, c2a3mp_type: 1, a2t3k_type: 0 });
+  const tryPush = tryRes.all.find((m) => m.id === 15607)?.data;
+  assert.ok(tryPush.p2_3stat.length >= 2);
+  assert.ok(tryPush.r2o3und_end >= 1 && tryPush.r2o3und_end <= tryPush.r2o3und_max);
+  assert.equal(tryPush.r2e3sult === 1 || tryPush.r2e3sult === 2, true);
+  assert.equal(s2Pushes.some((m) => m.id === 15605), false, "trial attack must not push 15605");
+
+  await call(env, s1, 15608);
+  assert.ok(s2Pushes.some((m) => m.id === 15605), "saving trial must push 15605 to guildmate");
+  assert.ok(s2Pushes.some((m) => m.id === 15609), "saving trial must push 15609 to guildmate");
+
+  s2Pushes.length = 0;
+  await call(env, s1, 15606, { p2o3int_id: 29, c2a3mp_type: 1, a2t3k_type: 1 });
+  assert.ok(s2Pushes.some((m) => m.id === 15605), "formal attack must push 15605");
+  assert.ok(s2Pushes.some((m) => m.id === 15609), "formal attack must push 15609");
+
+  // 3) Arena lineup sort pushes 15632 to guildmate; bet broadcasts 15642
+  s2Pushes.length = 0;
+  await call(env, s1, 15633, { t2a3r_id: p2.id, g2u3ild_pos: 1 });
+  assert.ok(s2Pushes.some((m) => m.id === 15632), "lineup sort must push 15632 to guildmate");
+
+  const guess = (await call(env, s1, 15635)).reply;
+  const gTarget = int64Val(guess.l2i3st[0].g2u3ild_id);
+  s2Pushes.length = 0;
+  await call(env, s1, 15636, { g2u3ild_id: gTarget, n2u3m: 100 });
+  assert.ok(s2Pushes.some((m) => m.id === 15642), "bet must broadcast 15642 odds to other online players");
+
+  // 4) Weekly settlement via scheduler settles boss/arena/war and broadcasts fresh rankings
+  s2Pushes.length = 0;
+  const nextWeekMs = Date.now() + 8 * 86400 * 1000;
+  await env.scheduler.runTick(nextWeekMs);
+  assert.ok(s2Pushes.some((m) => m.id === 15406), "weekly settlement should broadcast 15406");
+  assert.ok(s2Pushes.some((m) => m.id === 15609), "weekly settlement should broadcast 15609");
+  assert.ok(s2Pushes.some((m) => m.id === 15640), "weekly settlement should broadcast 15640");
+  const gwAcc = env.store.getAccount("__xk_guildwar_system__");
+  assert.ok(gwAcc.guildwarDb.boss.lastSettlement, "boss lastSettlement must exist");
+  assert.ok(gwAcc.guildwarDb.arena.lastSettlement, "arena lastSettlement must exist");
+  assert.ok(gwAcc.guildwarDb.war.lastSettlement, "war lastSettlement must exist");
 });

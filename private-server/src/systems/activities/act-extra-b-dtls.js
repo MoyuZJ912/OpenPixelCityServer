@@ -1,5 +1,5 @@
 // Activities Extra Batch B — dtlsctrl.ts（飞天/单骑跨服天梯联赛，16 协议）
-// 注意：32001/32015 走简化战力结算 + 真实排位互换/票据扣减/日志/奖励/32002 推送（无逐回合战报模拟），标记 partial。
+// 32001/32015 走 simulateBattle() 真实多回合战斗模拟 + 排位互换/票据扣减/日志/奖励/32002 回包 + 32011 实时推送防守方红点。
 import {
   toNum,
   clampInt,
@@ -18,7 +18,8 @@ import {
   canAffordItems,
   safePlayerBrief,
 } from "../ext-helpers.js";
-import { ensureCore, bagCount } from "../core/state.js";
+import { ensureCore, bagCount, fromInt64, heroPower } from "../core/state.js";
+import { simulateBattle } from "../battle/engine.js";
 
 const SYS_UID = "__xk_act_extra_b_system__";
 const DB_FIELD = "actExtraBDb";
@@ -35,11 +36,25 @@ function parseNumArray(str) {
   }
 }
 
+function parseRankAwardSheet(sheet) {
+  return Object.values(sheet || {})
+    .filter((r) => r && toNum(r.i2d, 0) > 0)
+    .map((r) => ({
+      id: toNum(r.i2d, 0),
+      min_rank: toNum(r.m2i3n_rank, 1),
+      max_rank: toNum(r.m2a3x_rank, 5000),
+      items: parseGoodsStr(r.a2w3ard),
+    }))
+    .sort((a, b) => a.id - b.id);
+}
+
 function readDtlsCfg(config) {
   const cfg = readConfig(config, "feitian_victory_cfg") || {};
   const s1 = cfg["1"] || {};
   const s3 = cfg["3"] || {};
+  const s5 = cfg["5"] || {};
   const s6 = cfg["6"] || {};
+  const s7 = cfg["7"] || {};
   const v = (k, def) => {
     const row = s1[k];
     return row !== undefined && row !== null ? row.v2a3lue : def;
@@ -49,15 +64,9 @@ function readDtlsCfg(config) {
     const t = toNum(r?.t2i3mes ?? k, 0);
     if (t > 0) buyCosts[t] = Math.max(0, toNum(r.l2o3ss, 50));
   }
-  const rankAwards = Object.values(s3)
-    .filter((r) => r && toNum(r.i2d, 0) > 0)
-    .map((r) => ({
-      id: toNum(r.i2d, 0),
-      min_rank: toNum(r.m2i3n_rank, 1),
-      max_rank: toNum(r.m2a3x_rank, 5000),
-      items: parseGoodsStr(r.a2w3ard),
-    }))
-    .sort((a, b) => a.id - b.id);
+  const rankAwards = parseRankAwardSheet(s3);
+  const seasonRankAwards = parseRankAwardSheet(s5);
+  const dailyRankAwards = parseRankAwardSheet(s7);
   const winRand = parseGoodsStr(String(v("win_rand_awards", "[{[{5,2}],100}]")));
   const failRand = parseGoodsStr(String(v("fail_rand_awards", "[{[{5,2}],100}]")));
   return {
@@ -74,6 +83,8 @@ function readDtlsCfg(config) {
     buyCosts,
     defaultBuyCost: Math.max(1, toNum(v("buy_cost", 100), 50)),
     rankAwards,
+    dailyRankAwards,
+    seasonRankAwards,
     robotUnits: parseNumArray(String(v("robot_unit_ids", "[]"))),
     robotFigures: parseNumArray(String(v("compete_robot_figure_list", "[]"))),
   };
@@ -100,63 +111,6 @@ function getPosList(player) {
     pos: i + 1,
     partner_id: toNum(h?.b2a3se_id ?? h?.base_id ?? h?.i2d, 0),
   })).filter((p) => p.partner_id > 0);
-}
-
-function buildHeroBattleViews(player, fc) {
-  const heroes = getHeroList(player).slice(0, 6);
-  const perHp = Math.max(1000, Math.round(Math.max(1000, fc) / Math.max(1, heroes.length)));
-  return heroes.map((h, i) => ({
-    i2d: toNum(h?.i2d ?? h?.id, i + 1),
-    b2a3seid: toNum(h?.b2a3se_id ?? h?.base_id, 0),
-    n2a3me: String(h?.n2a3me ?? ""),
-    s2t3age: toNum(h?.s2t3age, 0),
-    l2e3v: toNum(h?.l2e3vel ?? h?.lev, 1),
-    s2t3ar: toNum(h?.s2t3ar ?? h?.star, 1),
-    s2t3and: i + 1,
-    a2n3ger: 0,
-    h2p: perHp,
-    m2a3php: perHp,
-    j2o3b: toNum(h?.c2a3reer, 1),
-    s2k3inid: toNum(h?.f2a3shion_id, 0),
-    b2u3ff_list: [],
-    b2o3ss: 0,
-    m2t3ype: 1,
-    s2h3ow_type: 0,
-    e2x3tra_attr: [],
-    l2o3ver_units: [],
-  })).filter((h) => h.b2a3seid > 0);
-}
-
-function buildTargetHeroViews(target) {
-  const posList = Array.isArray(target?.pos_list) ? target.pos_list.slice(0, 6) : [];
-  const perHp = Math.max(1000, Math.round(Math.max(1000, toNum(target?.fc, 1000)) / Math.max(1, posList.length)));
-  return posList.map((p, i) => ({
-    i2d: 9000 + i + 1,
-    b2a3seid: toNum(p?.partner_id, 0),
-    n2a3me: "",
-    s2t3age: 0,
-    l2e3v: toNum(target?.lev, 1),
-    s2t3ar: 5,
-    s2t3and: toNum(p?.pos, i + 1),
-    a2n3ger: 0,
-    h2p: perHp,
-    m2a3php: perHp,
-    j2o3b: 1,
-    s2k3inid: 0,
-    b2u3ff_list: [],
-    b2o3ss: 0,
-    m2t3ype: 1,
-    s2h3ow_type: 0,
-    e2x3tra_attr: [],
-    l2o3ver_units: [],
-  })).filter((h) => h.b2a3seid > 0);
-}
-
-function toShowStrs(shows) {
-  if (!Array.isArray(shows)) return [];
-  return shows
-    .map((s) => ({ k2e3y: clampInt(s?.key ?? s?.k2e3y, 0, 65535), v2a3l: String(s?.val ?? s?.v2a3l ?? "") }))
-    .filter((s) => s.k2e3y > 0);
 }
 
 function makeRobot(rank, cfg) {
@@ -357,6 +311,20 @@ function appendLog(ddb, playerId, entry) {
   if (ddb.logs[key].length > MAX_LOGS) ddb.logs[key].length = MAX_LOGS;
 }
 
+function buildScaledDefHeroes(defPlayer, targetFc, config) {
+  if (!defPlayer) return null;
+  const list = ensureCore(defPlayer, config)?.core?.heroes?.list;
+  if (!Array.isArray(list) || list.length === 0) return null;
+  const slice = list.slice(0, 6);
+  const fcs = slice.map((h) => Math.max(100, fromInt64(h?.f2c, 0) || heroPower(h || {}, config)));
+  const rawTotal = fcs.reduce((s, v) => s + v, 0);
+  if (targetFc > rawTotal && rawTotal > 0) {
+    const ratio = targetFc / rawTotal;
+    return slice.map((h, i) => ({ ...h, f2c: Math.max(100, Math.round(fcs[i] * ratio)) }));
+  }
+  return slice;
+}
+
 function resolveDtlsBattle(ctx, protocol, target, st, acc, ddb, myRank, cfg, logEntryForRevenge = null) {
   const brief = safePlayerBrief(ctx.player);
   const myProf = ddb.profiles[String(brief.id)] || {
@@ -369,7 +337,25 @@ function resolveDtlsBattle(ctx, protocol, target, st, acc, ddb, myRank, cfg, log
   };
   const myFc = Math.max(1, toNum(myProf.fc, 1000));
   const targetFc = Math.max(1, toNum(target.fc, 1000));
-  const win = myFc >= Math.floor(targetFc * 0.85);
+  const defPlayer = !target.is_robot && target.id > 0 && ctx.store && typeof ctx.store.getPlayer === "function"
+    ? ctx.store.getPlayer(target.id)
+    : null;
+  const defHeroes = buildScaledDefHeroes(defPlayer, targetFc, ctx.config);
+  const replayId = ddb.nextReplayId++;
+  const sim = simulateBattle({
+    player: ctx.player,
+    config: ctx.config,
+    atkFc: myFc,
+    defPlayer: defPlayer || undefined,
+    defHeroes: defHeroes || undefined,
+    enemyFc: targetFc,
+    enemyId: target.id,
+    enemyName: target.name,
+    playId: replayId,
+    battleType: 1,
+    maxRounds: 15,
+  });
+  const win = sim.win;
   const oldRank = myRank;
   let newRank = myRank;
 
@@ -394,7 +380,6 @@ function resolveDtlsBattle(ctx, protocol, target, st, acc, ddb, myRank, cfg, log
   st.fight_times = bagCount(core, cfg.itemBaseId);
 
   const recordId = ddb.nextRecordId++;
-  const replayId = ddb.nextReplayId++;
   const sec = nowSec(ctx);
 
   const baseLog = {
@@ -422,48 +407,23 @@ function resolveDtlsBattle(ctx, protocol, target, st, acc, ddb, myRank, cfg, log
     logEntryForRevenge.is_revenge = 1;
   }
   appendLog(ddb, brief.id, { ...baseLog, log_type: 1 });
-  if (!target.is_robot && target.id > 0) {
+  const notifyRealDefender = !target.is_robot && target.id > 0;
+  if (notifyRealDefender) {
     appendLog(ddb, target.id, { ...baseLog, log_type: 2 });
     ddb.defLogUnread[String(target.id)] = 1;
+    if (defPlayer?.state?.activities?.extraB?.dtls) {
+      defPlayer.state.activities.extraB.dtls.is_def_log = 1;
+      if (ctx.store && typeof ctx.store.savePlayer === "function") ctx.store.savePlayer(defPlayer);
+    }
   }
 
   saveGlobalDb(ctx.store, acc);
   savePlayer(ctx);
 
-  const myHeroes = buildHeroBattleViews(ctx.player, myFc);
-  const defHeroes = buildTargetHeroViews(target);
-  const pStat = [
-    ...myHeroes.map((h) => ({
-      i2d: h.i2d,
-      g2r3oup: 1,
-      t2y3pe: 1,
-      b2a3se_id: h.b2a3seid,
-      n2a3me: h.n2a3me,
-      s2t3age: h.s2t3age,
-      l2e3v: h.l2e3v,
-      s2t3ar: h.s2t3ar,
-      i2s3_die: win ? 0 : 1,
-      s2t3at: [{ k: 1, v: Math.round(targetFc / Math.max(1, myHeroes.length)) }],
-      r2e3alm: 0,
-      j2x3_list: [],
-      g2e3ar_list: [],
-    })),
-    ...defHeroes.map((h) => ({
-      i2d: h.i2d,
-      g2r3oup: 2,
-      t2y3pe: 1,
-      b2a3se_id: h.b2a3seid,
-      n2a3me: h.n2a3me,
-      s2t3age: h.s2t3age,
-      l2e3v: h.l2e3v,
-      s2t3ar: h.s2t3ar,
-      i2s3_die: win ? 1 : 0,
-      s2t3at: [{ k: 1, v: Math.round(myFc / Math.max(1, defHeroes.length)) }],
-      r2e3alm: 0,
-      j2x3_list: [],
-      g2e3ar_list: [],
-    })),
-  ];
+  // 实时推送 32011 防守战报红点通知在线防守方（官方 dtlsctrl.rv32011 设置 DTLS_LOG 红点）
+  if (notifyRealDefender && ctx.hub && typeof ctx.hub.sendToPlayer === "function") {
+    ctx.hub.sendToPlayer(target.id, 32011, { code: 1 });
+  }
 
   // 推送 32002 结算包
   const pushProto = protocol || ctx.proto;
@@ -484,15 +444,12 @@ function resolveDtlsBattle(ctx, protocol, target, st, acc, ddb, myRank, cfg, log
     reward: awards.map((a) => ({ base_id: a.id, num: a.num })),
     battle_times: st.battle_times,
     fight_times: st.fight_times,
-    replay_id: replayId,
-    objects: [
-      { i2d: brief.id, g2r3oup: 1, s2e3rver_id: myProf.server_id || 1, n2a3me: myProf.name, s2e3x: brief.sex, h2e3ros: myHeroes, s2h3ow: toShowStrs(myProf.show), r2e3lation: 0 },
-      { i2d: target.id, g2r3oup: 2, s2e3rver_id: target.server_id || 1, n2a3me: target.name, s2e3x: 1, h2e3ros: defHeroes, s2h3ow: toShowStrs(target.show), r2e3lation: 0 },
-    ],
-    p_stat: pStat,
+    replay_id: sim.playId,
+    objects: sim.o2b3jects,
+    p_stat: sim.p2_3stat,
     result_type: win ? 1 : 2,
-    round_end: 1,
-    max_round: 15,
+    round_end: sim.roundEnd,
+    max_round: sim.roundMax,
   });
   if (push32002 && typeof ctx.send === "function") {
     ctx.send(32002, push32002);
@@ -504,9 +461,9 @@ export function buildDtlsHandlers(protocol) {
   return [
     {
       id: 32001,
-      status: "partial",
+      status: "implemented",
       path: PATH,
-      note: "挑战对手（简化战力结算+真实排位互换/扣票/发奖/日志/32002推送）",
+      note: "挑战对手（simulateBattle多回合战报+排位互换/扣票/发奖/日志/32002回包/32011实时推送防守方红点）",
       fn: (ctx) => {
         const cfg = readDtlsCfg(ctx.config);
         const { st, acc, ddb, rank } = getDtlsState(ctx, cfg);
@@ -679,9 +636,9 @@ export function buildDtlsHandlers(protocol) {
     },
     {
       id: 32015,
-      status: "partial",
+      status: "implemented",
       path: PATH,
-      note: "执行复仇（简化战力结算+真实日志状态/排位/扣票/32002推送）",
+      note: "执行复仇（simulateBattle多回合战报+日志状态/排位/扣票/32002回包/32011实时推送防守方红点）",
       fn: (ctx) => {
         const cfg = readDtlsCfg(ctx.config);
         const { st, acc, ddb, rank } = getDtlsState(ctx, cfg);
@@ -875,4 +832,71 @@ export function buildDtlsHandlers(protocol) {
       },
     },
   ];
+}
+
+function findRankAwardTier(tiers, rank) {
+  for (const t of tiers) {
+    if (rank >= t.min_rank && rank <= t.max_rank) return t;
+  }
+  return null;
+}
+
+export function registerDtlsJobs(scheduler, deps = {}) {
+  if (!scheduler || typeof scheduler.registerJob !== "function") return;
+  scheduler.registerJob("act-extra-b:dtls-reset", {
+    onDay: (tickCtx) => {
+      const store = tickCtx.store || deps.store;
+      const config = tickCtx.config || deps.config;
+      if (!store) return;
+      const cfg = readDtlsCfg(config);
+      const { acc, ddb } = ensureDtlsDb(store);
+      if (ddb.lastDailyReset === tickCtx.dayKey) return;
+      ddb.lastDailyReset = tickCtx.dayKey;
+      for (const pidStr of Object.keys(ddb.profiles || {})) {
+        const player = store.getPlayer(toNum(pidStr, 0));
+        if (!player) continue;
+        const rank = toNum(ddb.idToRank[pidStr], cfg.kfRobotNum);
+        const tier = findRankAwardTier(cfg.dailyRankAwards, rank);
+        const pCtx = { player, store, config };
+        if (tier && tier.items.length > 0) grantItems(pCtx, tier.items);
+        const st = player.state?.activities?.extraB?.dtls;
+        if (st && typeof st === "object") {
+          st.day = tickCtx.dayKey;
+          st.buy_times = 0;
+          st.liked_list = [];
+          st.left_like = 1;
+          const { core } = ensureCore(player, config);
+          const curTickets = bagCount(core, cfg.itemBaseId);
+          if (curTickets < cfg.freeTimes) {
+            grantItems(pCtx, [{ id: cfg.itemBaseId, num: cfg.freeTimes - curTickets }]);
+          }
+          st.fight_times = Math.max(cfg.freeTimes, bagCount(core, cfg.itemBaseId));
+        }
+        store.savePlayer(player);
+      }
+      saveGlobalDb(store, acc);
+    },
+    onWeek: (tickCtx) => {
+      const store = tickCtx.store || deps.store;
+      const config = tickCtx.config || deps.config;
+      if (!store) return;
+      const cfg = readDtlsCfg(config);
+      const { acc, ddb } = ensureDtlsDb(store);
+      if (ddb.lastSeasonWeek === tickCtx.weekKey) return;
+      ddb.lastSeasonWeek = tickCtx.weekKey;
+      for (const pidStr of Object.keys(ddb.profiles || {})) {
+        const player = store.getPlayer(toNum(pidStr, 0));
+        if (!player) continue;
+        const rank = toNum(ddb.idToRank[pidStr], cfg.kfRobotNum);
+        const tier = findRankAwardTier(cfg.seasonRankAwards, rank);
+        if (tier && tier.items.length > 0) {
+          grantItems({ player, store, config }, tier.items);
+          store.savePlayer(player);
+        }
+      }
+      ddb.likes = {};
+      ddb.startTime = tickCtx.nowSec || Math.floor(Date.now() / 1000);
+      saveGlobalDb(store, acc);
+    },
+  });
 }

@@ -1,7 +1,7 @@
 # 指尖像素城协议覆盖矩阵
 
-- 生成时间：2026-12-20T15:19:52.970Z
-- 协议表：`指尖像素城/_meta/xkpro.decoded.json`（c1tos2 1502 条，s1toc2 1634 条）
+- 生成时间：2026-12-21T14:26:37.591Z
+- 协议表：`<game-root>/_meta/xkpro.decoded.json`（c1tos2 1502 条，s1toc2 1634 条）
 - 注册表：`private-server/src/systems/index.js` → `registerAll`；导出脚本 `private-server/src/tools/coverage-export.js`
 - 严格以 **c1tos2 的 1502 个 id** 为准；**10003 / 10001 不在 c1tos2，不在本矩阵**。10003 由服务端在 10005 成功后主动推送。
 - 注册方式：`registerAll`，已注册 handler 总数 **1424**，其中 c1tos2 内 **1424**。
@@ -11,8 +11,8 @@
 
 | 状态 | 数量 | 占比 | 说明 |
 |---|---:|---:|---|
-| implemented | 1227 | 81.69% | dispatch 注册了真实 handler，有业务状态/持久化逻辑 |
-| partial | 203 | 13.52% | dispatch 注册了 handler，但只实现部分读写或仍有限制 |
+| implemented | 1280 | 85.22% | dispatch 注册了真实 handler，有业务状态/持久化逻辑 |
+| partial | 150 | 9.99% | dispatch 注册了 handler，但只实现部分读写或仍有限制 |
 | stub | 72 | 4.79% | 未在 dispatch 注册；s1toc2 有同 id schema，由 dispatch 通用占位回默认包 |
 | unhandled | 0 | 0.00% | 未在 dispatch 注册且 s1toc2 无同 id schema，dispatch 忽略（不崩） |
 
@@ -20,10 +20,10 @@
 
 | 组 | 合计 | implemented | partial | stub | unhandled |
 |---|---:|---:|---:|---:|---:|
-| core | 507 | 411 | 57 | 39 | 0 |
-| battle | 296 | 245 | 37 | 14 | 0 |
-| social | 343 | 289 | 50 | 4 | 0 |
-| economy | 350 | 276 | 59 | 15 | 0 |
+| core | 507 | 425 | 43 | 39 | 0 |
+| battle | 296 | 265 | 17 | 14 | 0 |
+| social | 343 | 301 | 38 | 4 | 0 |
+| economy | 350 | 283 | 52 | 15 | 0 |
 | ws_auth | 6 | 6 | 0 | 0 | 0 |
 
 ## 无回包 schema（cs-only）
@@ -33,8 +33,8 @@
 
 ## 已实现 / 部分实现
 
-- implemented：1227 条
-- partial：203 条
+- implemented：1280 条
+- partial：150 条
 - 未实现（stub/unhandled）：72 条
 
 | id | 组 | 状态 | handlerPath | 回包 schema |
@@ -54,7 +54,7 @@
 | 11117 | economy | implemented | systems/economy/charge.js | 5 字段 |
 | 11118 | economy | implemented | systems/core-ext/misc-ext-player.js | 1 字段 |
 | 11119 | battle | implemented | systems/core-ext/misc-ext-player.js | 3 字段 |
-| 11120 | core | partial | systems/core-ext/misc-ext-player.js | 1 字段 |
+| 11120 | core | implemented | systems/core-ext/misc-ext-player.js | 1 字段 |
 | 11121 | core | partial | systems/core-ext/misc-ext-player.js | 3 字段 |
 | 11122 | economy | implemented | systems/economy/charge.js | 2 字段 |
 | 11125 | core | partial | systems/core-ext/misc-ext-player.js | 1 字段 |
@@ -73,10 +73,10 @@
 | 11403 | core | implemented | systems/core/mail.js | 1 字段 |
 | 11404 | core | implemented | systems/core/mail.js | 1 字段 |
 | 11405 | core | implemented | systems/core/mail.js | 3 字段 |
-| 11500 | core | partial | systems/core/rank.js | 17 字段 |
-| 11501 | battle | partial | systems/battle/rank.js | 4 字段 |
-| 11502 | core | partial | systems/core/rank.js | 4 字段 |
-| 11503 | core | partial | systems/core/rank.js | 4 字段 |
+| 11500 | core | implemented | systems/core/rank.js | 17 字段 |
+| 11501 | battle | implemented | systems/battle/rank.js | 4 字段 |
+| 11502 | core | implemented | systems/core/rank.js | 4 字段 |
+| 11503 | core | implemented | systems/core/rank.js | 4 字段 |
 | 11601 | social | implemented | systems/social/index.js | 2 字段 |
 | 11602 | social | implemented | systems/social/index.js | 2 字段 |
 | 11603 | core | implemented | systems/social-ext/chat-ext.js | 无(cs-only) |
@@ -99,7 +99,7 @@
 | 11634 | core | partial | systems/social-ext/chat-ext.js | 1 字段 |
 | 11635 | core | partial | systems/social-ext/chat-ext.js | 2 字段 |
 | 11640 | social | implemented | systems/social-ext/chat-ext.js | 1 字段 |
-| 11641 | core | partial | systems/social-ext/chat-ext.js | 8 字段 |
+| 11641 | core | implemented | systems/social-ext/chat-ext.js | 8 字段 |
 | 11642 | social | implemented | systems/social-ext/chat-ext.js | 2 字段 |
 | 11650 | social | implemented | systems/social/index.js | 5 字段 |
 | 11701 | core | implemented | systems/core/player.js | 1 字段 |
@@ -140,8 +140,8 @@
 | 12012 | core | partial | systems/core/hero.js | 4 字段 |
 | 12013 | core | implemented | systems/core-ext/hero-ext.js | 2 字段 |
 | 12014 | core | implemented | systems/core-ext/hero-ext.js | 5 字段 |
-| 12015 | social | partial | systems/social/index.js | 3 字段 |
-| 12016 | social | partial | systems/social/index.js | 1 字段 |
+| 12015 | social | implemented | systems/social/index.js | 3 字段 |
+| 12016 | social | implemented | systems/social/index.js | 1 字段 |
 | 12017 | core | implemented | systems/core-ext/hero-ext.js | 2 字段 |
 | 12018 | core | implemented | systems/core-ext/hero-ext.js | 3 字段 |
 | 12019 | core | implemented | systems/core-ext/hero-ext.js | 2 字段 |
@@ -327,13 +327,13 @@
 | 12902 | core | implemented | systems/core-ext/growth-ext-collection.js | 5 字段 |
 | 12903 | core | implemented | systems/core-ext/growth-ext-collection.js | 6 字段 |
 | 12906 | core | implemented | systems/core-ext/growth-ext-collection.js | 4 字段 |
-| 13000 | social | partial | systems/social/index.js | 8 字段 |
-| 13001 | social | partial | systems/social/index.js | 7 字段 |
+| 13000 | social | implemented | systems/social/index.js | 8 字段 |
+| 13001 | social | implemented | systems/social/index.js | 7 字段 |
 | 13002 | core | implemented | systems/guildwar/army.js | 2 字段 |
-| 13003 | social | partial | systems/social/index.js | 1 字段 |
-| 13004 | social | partial | systems/social/index.js | 4 字段 |
-| 13005 | social | partial | systems/social/index.js | 1 字段 |
-| 13006 | social | partial | systems/social/index.js | 2 字段 |
+| 13003 | social | implemented | systems/social/index.js | 1 字段 |
+| 13004 | social | implemented | systems/social/index.js | 4 字段 |
+| 13005 | social | implemented | systems/social/index.js | 1 字段 |
+| 13006 | social | implemented | systems/social/index.js | 2 字段 |
 | 13100 | core | implemented | systems/social-ext/friend-ext.js | 7 字段 |
 | 13101 | core | implemented | systems/social-ext/friend-ext.js | 4 字段 |
 | 13102 | core | partial | systems/social-ext/friend-ext.js | 2 字段 |
@@ -344,8 +344,8 @@
 | 13107 | core | implemented | systems/social-ext/friend-ext.js | 3 字段 |
 | 13108 | core | implemented | systems/social-ext/friend-ext.js | 3 字段 |
 | 13109 | core | implemented | systems/social-ext/friend-ext.js | 2 字段 |
-| 13110 | core | partial | systems/social-ext/friend-ext.js | 2 字段 |
-| 13111 | core | partial | systems/social-ext/friend-ext.js | 1 字段 |
+| 13110 | core | implemented | systems/social-ext/friend-ext.js | 2 字段 |
+| 13111 | core | implemented | systems/social-ext/friend-ext.js | 1 字段 |
 | 13112 | core | implemented | systems/social-ext/friend-ext.js | 3 字段 |
 | 13113 | core | implemented | systems/social-ext/friend-ext.js | 4 字段 |
 | 13114 | core | implemented | systems/social-ext/friend-ext.js | 1 字段 |
@@ -356,10 +356,10 @@
 | 13119 | core | implemented | systems/social-ext/friend-ext.js | 2 字段 |
 | 13120 | core | implemented | systems/social-ext/friend-ext.js | 2 字段 |
 | 13121 | core | implemented | systems/social-ext/friend-ext.js | 3 字段 |
-| 13122 | core | partial | systems/social-ext/friend-ext.js | 5 字段 |
+| 13122 | core | implemented | systems/social-ext/friend-ext.js | 5 字段 |
 | 13123 | core | implemented | systems/social-ext/friend-ext.js | 2 字段 |
-| 13124 | core | partial | systems/social-ext/friend-ext.js | 1 字段 |
-| 13125 | core | partial | systems/social-ext/friend-ext.js | 1 字段 |
+| 13124 | core | implemented | systems/social-ext/friend-ext.js | 1 字段 |
+| 13125 | core | implemented | systems/social-ext/friend-ext.js | 1 字段 |
 | 13200 | core | implemented | systems/guildwar/army.js | 6 字段 |
 | 13201 | core | implemented | systems/guildwar/army.js | 3 字段 |
 | 13202 | core | implemented | systems/guildwar/army.js | 3 字段 |
@@ -369,7 +369,7 @@
 | 13300 | battle | implemented | systems/battle/city.js | 1 字段 |
 | 13301 | core | implemented | systems/core/city.js | 6 字段 |
 | 13303 | social | implemented | systems/social/city.js | 7 字段 |
-| 13304 | core | partial | systems/core/city.js | 1 字段 |
+| 13304 | core | implemented | systems/core/city.js | 1 字段 |
 | 13305 | core | implemented | systems/core/city.js | 6 字段 |
 | 13306 | social | implemented | systems/social/city.js | 3 字段 |
 | 13307 | core | implemented | systems/core/city.js | 4 字段 |
@@ -404,7 +404,7 @@
 | 13414 | core | implemented | systems/core/monster.js | 1 字段 |
 | 13415 | core | implemented | systems/core/monster.js | 2 字段 |
 | 13416 | core | implemented | systems/core/monster.js | 3 字段 |
-| 13417 | battle | partial | systems/battle/arch-monster.js | 3 字段 |
+| 13417 | battle | implemented | systems/battle/arch-monster.js | 3 字段 |
 | 13419 | social | implemented | systems/social-ext/fhall-ext.js | 7 字段 |
 | 13420 | economy | implemented | systems/social-ext/fhall-ext.js | 8 字段 |
 | 13421 | core | implemented | systems/social-ext/fhall-ext.js | 5 字段 |
@@ -424,7 +424,7 @@
 | 13436 | economy | implemented | systems/core-ext/misc-ext-city.js | 4 字段 |
 | 13437 | battle | implemented | systems/core-ext/misc-ext-city.js | 4 字段 |
 | 15000 | battle | implemented | systems/social/index.js | 4 字段 |
-| 15001 | battle | partial | systems/social-ext/friend-ext.js | 2 字段 |
+| 15001 | battle | implemented | systems/social-ext/friend-ext.js | 2 字段 |
 | 15002 | core | implemented | systems/social/index.js | 3 字段 |
 | 15003 | battle | implemented | systems/social/index.js | 3 字段 |
 | 15005 | core | implemented | systems/social/index.js | 1 字段 |
@@ -501,7 +501,7 @@
 | 15366 | battle | implemented | systems/guildwar/army.js | 3 字段 |
 | 15367 | battle | implemented | systems/guildwar/army.js | 1 字段 |
 | 15368 | battle | implemented | systems/guildwar/army.js | 2 字段 |
-| 15369 | battle | partial | systems/guildwar/army.js | 2 字段 |
+| 15369 | battle | implemented | systems/guildwar/army.js | 2 字段 |
 | 15370 | battle | implemented | systems/guildwar/army.js | 9 字段 |
 | 15371 | battle | implemented | systems/guildwar/army.js | 4 字段 |
 | 15372 | battle | implemented | systems/guildwar/army.js | 4 字段 |
@@ -613,7 +613,7 @@
 | 15900 | battle | implemented | systems/battle/stage.js | 6 字段 |
 | 15901 | battle | implemented | systems/battle/stage.js | 5 字段 |
 | 15903 | battle | implemented | systems/battle/stage.js | 3 字段 |
-| 15904 | battle | partial | systems/battle/stage.js | 3 字段 |
+| 15904 | battle | implemented | systems/battle/stage.js | 3 字段 |
 | 15905 | battle | implemented | systems/battle/stage.js | 3 字段 |
 | 16000 | battle | implemented | systems/battle/mainline.js | 7 字段 |
 | 16001 | battle | implemented | systems/battle/mainline.js | 4 字段 |
@@ -634,7 +634,7 @@
 | 16200 | core | partial | systems/core/task.js | 4 字段 |
 | 16201 | core | implemented | systems/towerdef/index.js | 4 字段 |
 | 16202 | core | implemented | systems/towerdef/index.js | 3 字段 |
-| 16300 | social | partial | systems/social/travel.js | 9 字段 |
+| 16300 | social | implemented | systems/social/travel.js | 9 字段 |
 | 16301 | battle | partial | systems/battle/travel.js | 5 字段 |
 | 16302 | battle | partial | systems/battle/travel.js | 3 字段 |
 | 16303 | battle | partial | systems/battle/travel.js | 3 字段 |
@@ -642,9 +642,9 @@
 | 16306 | battle | partial | systems/battle/travel.js | 1 字段 |
 | 16307 | battle | partial | systems/battle/travel.js | 3 字段 |
 | 16309 | battle | partial | systems/battle/travel.js | 5 字段 |
-| 16400 | battle | partial | systems/battle/mainline.js | 7 字段 |
-| 16401 | core | partial | systems/core/mainline.js | 7 字段 |
-| 16402 | core | partial | systems/core/mainline.js | 8 字段 |
+| 16400 | battle | implemented | systems/battle/mainline.js | 7 字段 |
+| 16401 | core | implemented | systems/core/mainline.js | 7 字段 |
+| 16402 | core | implemented | systems/core/mainline.js | 8 字段 |
 | 16500 | economy | implemented | systems/economy/officer.js | 3 字段 |
 | 16501 | economy | implemented | systems/economy/officer.js | 3 字段 |
 | 16502 | economy | implemented | systems/economy/officer.js | 3 字段 |
@@ -652,7 +652,7 @@
 | 16801 | economy | implemented | systems/towerdef/index.js | 9 字段 |
 | 16802 | battle | implemented | systems/battle/dungeon.js | 5 字段 |
 | 16805 | battle | implemented | systems/battle/dungeon.js | 4 字段 |
-| 16806 | battle | partial | systems/battle/dungeon.js | 1 字段 |
+| 16806 | battle | implemented | systems/battle/dungeon.js | 1 字段 |
 | 16807 | battle | implemented | systems/battle/dungeon.js | 3 字段 |
 | 16820 | social | implemented | systems/towerdef/index.js | 3 字段 |
 | 16821 | social | implemented | systems/towerdef/index.js | 8 字段 |
@@ -714,7 +714,7 @@
 | 18122 | economy | implemented | systems/economy/mj.js | 3 字段 |
 | 18124 | economy | implemented | systems/economy/mj.js | 3 字段 |
 | 18125 | social | implemented | systems/economy/mj.js | 3 字段 |
-| 18126 | social | partial | systems/economy/mj.js | 1 字段 |
+| 18126 | social | implemented | systems/economy/mj.js | 1 字段 |
 | 18127 | economy | partial | systems/economy/mj.js | 2 字段 |
 | 18128 | economy | implemented | systems/economy/mj.js | 1 字段 |
 | 18129 | economy | implemented | systems/economy/mj.js | 3 字段 |
@@ -724,10 +724,10 @@
 | 18201 | social | implemented | systems/activities/act-extra-a.js | 11 字段 |
 | 18202 | battle | implemented | systems/activities/act-extra-a.js | 1 字段 |
 | 18203 | battle | implemented | systems/activities/act-extra-a.js | 2 字段 |
-| 18204 | battle | partial | systems/activities/act-extra-a.js | 4 字段 |
+| 18204 | battle | implemented | systems/activities/act-extra-a.js | 4 字段 |
 | 18205 | social | implemented | systems/activities/act-extra-a.js | 1 字段 |
 | 18206 | social | implemented | systems/activities/act-extra-a.js | 2 字段 |
-| 18207 | battle | partial | systems/activities/act-extra-a.js | 4 字段 |
+| 18207 | battle | implemented | systems/activities/act-extra-a.js | 4 字段 |
 | 18209 | social | implemented | systems/activities/act-extra-a.js | 3 字段 |
 | 18210 | social | implemented | systems/activities/act-extra-a.js | 3 字段 |
 | 18211 | social | implemented | systems/activities/act-extra-a.js | 1 字段 |
@@ -747,8 +747,8 @@
 | 18302 | battle | implemented | systems/slg/core.js | 1 字段 |
 | 18303 | core | implemented | systems/slg/core.js | 1 字段 |
 | 18304 | battle | implemented | systems/slg/core.js | 2 字段 |
-| 18305 | battle | partial | systems/slg/core.js | 1 字段 |
-| 18306 | battle | partial | systems/slg/core.js | 1 字段 |
+| 18305 | battle | implemented | systems/slg/core.js | 1 字段 |
+| 18306 | battle | implemented | systems/slg/core.js | 1 字段 |
 | 18307 | social | implemented | systems/slg/core.js | 12 字段 |
 | 18308 | social | implemented | systems/slg/core.js | 1 字段 |
 | 18309 | social | implemented | systems/slg/core.js | 3 字段 |
@@ -765,17 +765,17 @@
 | 18320 | battle | implemented | systems/slg/core.js | 4 字段 |
 | 18321 | social | implemented | systems/slg/core.js | 0 字段 |
 | 18322 | social | implemented | systems/slg/core.js | 0 字段 |
-| 18323 | battle | partial | systems/slg/core.js | 1 字段 |
+| 18323 | battle | implemented | systems/slg/core.js | 1 字段 |
 | 18325 | battle | implemented | systems/slg/core.js | 4 字段 |
 | 18326 | social | implemented | systems/slg/core.js | 4 字段 |
 | 18327 | battle | implemented | systems/slg/core.js | 2 字段 |
 | 18328 | social | implemented | systems/slg/core.js | 4 字段 |
 | 18330 | battle | implemented | systems/slg/core.js | 3 字段 |
 | 18331 | social | implemented | systems/slg/core.js | 3 字段 |
-| 18332 | battle | partial | systems/slg/core.js | 0 字段 |
+| 18332 | battle | implemented | systems/slg/core.js | 0 字段 |
 | 18333 | social | implemented | systems/slg/core.js | 2 字段 |
 | 18334 | social | implemented | systems/slg/core.js | 7 字段 |
-| 18335 | battle | partial | systems/slg/core.js | 0 字段 |
+| 18335 | battle | implemented | systems/slg/core.js | 0 字段 |
 | 18336 | battle | implemented | systems/slg/core.js | 3 字段 |
 | 18337 | battle | implemented | systems/slg/core.js | 3 字段 |
 | 18401 | social | implemented | systems/slg/core.js | 9 字段 |
@@ -796,7 +796,7 @@
 | 18419 | core | implemented | systems/slg/core.js | 5 字段 |
 | 18421 | economy | implemented | systems/slg/core.js | 1 字段 |
 | 18422 | economy | implemented | systems/slg/core.js | 3 字段 |
-| 18423 | battle | partial | systems/slg/core.js | 0 字段 |
+| 18423 | battle | implemented | systems/slg/core.js | 0 字段 |
 | 18424 | economy | implemented | systems/slg/core.js | 3 字段 |
 | 18427 | core | implemented | systems/slg/core.js | 2 字段 |
 | 18428 | economy | partial | systems/slg/core.js | 1 字段 |
@@ -865,7 +865,7 @@
 | 21205 | core | implemented | systems/economy/shop.js | 5 字段 |
 | 21206 | social | partial | systems/core-ext/misc-ext-welfare.js | 无(cs-only) |
 | 21500 | social | implemented | systems/slg/war-a.js | 3 字段 |
-| 21501 | battle | partial | systems/slg/war-a.js | 7 字段 |
+| 21501 | battle | implemented | systems/slg/war-a.js | 7 字段 |
 | 21502 | core | implemented | systems/slg/war-a.js | 5 字段 |
 | 21503 | social | implemented | systems/slg/war-a.js | 5 字段 |
 | 21504 | social | implemented | systems/slg/war-a.js | 8 字段 |
@@ -877,7 +877,7 @@
 | 21511 | social | implemented | systems/slg/war-a.js | 2 字段 |
 | 21521 | social | implemented | systems/slg/war-a.js | 12 字段 |
 | 21522 | battle | implemented | systems/slg/war-a.js | 2 字段 |
-| 21523 | battle | partial | systems/slg/war-a.js | 6 字段 |
+| 21523 | battle | implemented | systems/slg/war-a.js | 6 字段 |
 | 21524 | core | implemented | systems/slg/war-a.js | 8 字段 |
 | 21525 | social | implemented | systems/slg/war-a.js | 1 字段 |
 | 21526 | social | implemented | systems/slg/war-a.js | 1 字段 |
@@ -1069,7 +1069,7 @@
 | 23457 | economy | implemented | systems/economy/wish.js | 5 字段 |
 | 23458 | economy | implemented | systems/activities/act-core-a.js | 3 字段 |
 | 23460 | economy | implemented | systems/activities/act-core-a.js | 5 字段 |
-| 23461 | social | partial | systems/activities/act-core-a.js | 3 字段 |
+| 23461 | social | implemented | systems/activities/act-core-a.js | 3 字段 |
 | 23463 | social | implemented | systems/activities/act-core-a.js | 7 字段 |
 | 23464 | economy | implemented | systems/activities/act-core-a.js | 8 字段 |
 | 23465 | social | implemented | systems/activities/act-core-a.js | 5 字段 |
@@ -1171,10 +1171,10 @@
 | 23643 | economy | implemented | systems/activities/act-core-b.js | 4 字段 |
 | 23644 | economy | implemented | systems/activities/act-core-b.js | 4 字段 |
 | 23650 | economy | implemented | systems/activities/act-core-c.js | 9 字段 |
-| 23651 | social | partial | systems/activities/act-core-c.js | 3 字段 |
+| 23651 | social | implemented | systems/activities/act-core-c.js | 3 字段 |
 | 23652 | core | implemented | systems/activities/act-core-c.js | 2 字段 |
 | 23654 | core | implemented | systems/activities/act-core-c.js | 4 字段 |
-| 23657 | core | partial | systems/activities/act-core-c.js | 2 字段 |
+| 23657 | core | implemented | systems/activities/act-core-c.js | 2 字段 |
 | 23660 | battle | implemented | systems/battle/boss.js | 7 字段 |
 | 23661 | battle | implemented | systems/battle/boss.js | 3 字段 |
 | 23662 | core | implemented | systems/activities/act-core-c.js | 2 字段 |
@@ -1236,18 +1236,18 @@
 | 27502 | economy | partial | systems/core-ext/misc-ext-welfare.js | 8 字段 |
 | 27503 | economy | partial | systems/core-ext/misc-ext-welfare.js | 1 字段 |
 | 27504 | economy | partial | systems/core-ext/misc-ext-welfare.js | 1 字段 |
-| 30003 | economy | partial | systems/core-ext/misc-ext-battle.js | 3 字段 |
+| 30003 | economy | implemented | systems/core-ext/misc-ext-battle.js | 3 字段 |
 | 30004 | economy | partial | systems/core-ext/misc-ext-battle.js | 4 字段 |
 | 30005 | economy | partial | systems/core-ext/misc-ext-battle.js | 4 字段 |
 | 30006 | economy | partial | systems/core-ext/misc-ext-battle.js | 3 字段 |
-| 30008 | economy | partial | systems/core-ext/misc-ext-battle.js | 3 字段 |
-| 30009 | economy | partial | systems/core-ext/misc-ext-battle.js | 3 字段 |
+| 30008 | economy | implemented | systems/core-ext/misc-ext-battle.js | 3 字段 |
+| 30009 | economy | implemented | systems/core-ext/misc-ext-battle.js | 3 字段 |
 | 30010 | economy | partial | systems/core-ext/misc-ext-battle.js | 无(cs-only) |
 | 30011 | economy | partial | systems/core-ext/misc-ext-battle.js | 1 字段 |
 | 30012 | economy | implemented | systems/core-ext/misc-ext-battle.js | 2 字段 |
 | 30013 | economy | partial | systems/core-ext/misc-ext-battle.js | 3 字段 |
-| 30020 | economy | partial | systems/core-ext/misc-ext-battle.js | 7 字段 |
-| 30021 | battle | partial | systems/core-ext/misc-ext-battle.js | 3 字段 |
+| 30020 | economy | implemented | systems/core-ext/misc-ext-battle.js | 7 字段 |
+| 30021 | battle | implemented | systems/core-ext/misc-ext-battle.js | 3 字段 |
 | 30031 | economy | partial | systems/core-ext/misc-ext-battle.js | 2 字段 |
 | 30040 | social | implemented | systems/core-ext/misc-ext-battle.js | 8 字段 |
 | 30101 | economy | implemented | systems/towerdef/index.js | 12 字段 |
@@ -1263,7 +1263,7 @@
 | 30204 | battle | implemented | systems/slg/war-a.js | 2 字段 |
 | 30205 | economy | implemented | systems/slg/war-a.js | 1 字段 |
 | 30206 | economy | implemented | systems/slg/war-a.js | 3 字段 |
-| 30207 | economy | partial | systems/slg/war-a.js | 13 字段 |
+| 30207 | economy | implemented | systems/slg/war-a.js | 13 字段 |
 | 30208 | battle | implemented | systems/slg/war-a.js | 2 字段 |
 | 30209 | economy | implemented | systems/slg/war-a.js | 3 字段 |
 | 30210 | economy | implemented | systems/slg/war-a.js | 1 字段 |
@@ -1274,7 +1274,7 @@
 | 30215 | economy | implemented | systems/slg/war-a.js | 1 字段 |
 | 31400 | battle | implemented | systems/slg/war-a.js | 3 字段 |
 | 31401 | economy | implemented | systems/slg/war-a.js | 2 字段 |
-| 31402 | economy | partial | systems/slg/war-a.js | 6 字段 |
+| 31402 | economy | implemented | systems/slg/war-a.js | 6 字段 |
 | 31404 | battle | implemented | systems/slg/war-a.js | 2 字段 |
 | 31405 | battle | implemented | systems/slg/war-a.js | 4 字段 |
 | 31406 | economy | implemented | systems/slg/war-a.js | 3 字段 |
@@ -1350,14 +1350,14 @@
 | 31909 | social | implemented | systems/slg/land.js | 3 字段 |
 | 31910 | social | implemented | systems/slg/land.js | 2 字段 |
 | 32000 | economy | implemented | systems/slg/war-b.js | 18 字段 |
-| 32001 | battle | partial | systems/activities/act-extra-b.js | 2 字段 |
+| 32001 | battle | implemented | systems/activities/act-extra-b.js | 2 字段 |
 | 32003 | battle | implemented | systems/activities/act-extra-b.js | 4 字段 |
 | 32004 | economy | implemented | systems/activities/act-extra-b.js | 11 字段 |
 | 32007 | economy | implemented | systems/activities/act-extra-b.js | 5 字段 |
 | 32010 | economy | implemented | systems/activities/act-extra-b.js | 2 字段 |
 | 32012 | battle | implemented | systems/activities/act-extra-b.js | 1 字段 |
 | 32013 | battle | implemented | systems/activities/act-extra-b.js | 3 字段 |
-| 32015 | economy | partial | systems/activities/act-extra-b.js | 2 字段 |
+| 32015 | economy | implemented | systems/activities/act-extra-b.js | 2 字段 |
 | 32016 | battle | implemented | systems/activities/act-extra-b.js | 3 字段 |
 | 32017 | battle | implemented | systems/activities/act-extra-b.js | 4 字段 |
 | 32018 | economy | implemented | systems/activities/act-extra-b.js | 3 字段 |
@@ -1459,7 +1459,7 @@
 | 32406 | economy | implemented | systems/activities/act-extra-b.js | 3 字段 |
 | 32407 | economy | implemented | systems/activities/act-extra-b.js | 2 字段 |
 | 32408 | economy | implemented | systems/activities/act-extra-b.js | 2 字段 |
-| 32409 | battle | partial | systems/activities/act-extra-b.js | 3 字段 |
+| 32409 | battle | implemented | systems/activities/act-extra-b.js | 3 字段 |
 | 32411 | economy | implemented | systems/activities/act-extra-b.js | 2 字段 |
 | 32412 | economy | implemented | systems/activities/act-extra-b.js | 1 字段 |
 | 32415 | economy | implemented | systems/activities/act-extra-b.js | 2 字段 |

@@ -19,6 +19,8 @@ import {
 import { loadConfigs } from "../../src/config/index.js";
 import { createStore } from "../../src/storage/index.js";
 import { createDispatcher } from "../../src/systems/dispatch.js";
+import { createSessionHub } from "../../src/ws/hub.js";
+import { createScheduler } from "../../src/systems/scheduler.js";
 import { ensureCore, bagCount, getCurrency } from "../../src/systems/core/state.js";
 import warA from "../../src/systems/slg/war-a.js";
 
@@ -39,7 +41,7 @@ const ALL_IDS = [
   31412, 31413, 31415, 31416, 31417, 31418, 31419, 31421, 31422, 31423,
 ];
 
-const EXPECTED_PARTIALS = new Set([21501, 21523, 30207, 31402]);
+const EXPECTED_PARTIALS = new Set([]);
 
 function int64Num(v) {
   if (typeof v === "string" && v.includes("~")) {
@@ -58,14 +60,18 @@ function makeTempDir(t) {
 async function openEnv(dataDir, config = realConfig) {
   const errors = [];
   const store = createStore({ dataDir, log: () => {} });
+  const hub = createSessionHub({ protocol, store, log: () => {} });
+  const scheduler = createScheduler({ tickMs: 30000, log: () => {}, ctx: { store, config, protocol, hub } });
   const dispatch = createDispatcher({
     protocol,
     store,
     config,
+    hub,
+    scheduler,
     log: (m) => errors.push(String(m)),
   });
-  await warA.register(dispatch, { protocol, store, config, log: () => {} });
-  return { store, dispatch, errors };
+  await warA.register(dispatch, { protocol, store, config, hub, scheduler, log: () => {} });
+  return { store, hub, scheduler, dispatch, errors };
 }
 
 function makePlayer(env, uid, name, level = 50, fc = 250000) {
@@ -149,8 +155,8 @@ test("registers all 60 IDs with honest status and full binary C->S / S->C round-
       implCount++;
     }
   }
-  assert.equal(implCount, 56);
-  assert.equal(partialCount, 4);
+  assert.equal(implCount, 60);
+  assert.equal(partialCount, 0);
 
   const sampleBodies = {
     21500: { c2l3ient_flag: 1 },
@@ -535,4 +541,77 @@ test("kingwar pre-guess, wager pool, cross-player sync, deleted-player safety, a
   assert.equal(f0Pool2.t2o3tal_coin, 540);
   assert.equal(f0Pool2.n2u3m, 6);
   assert.equal(env2.errors.length, 0, `unexpected errors after restart: ${env2.errors.join("; ")}`);
+});
+
+test("scheduler advances realmwar/peak/kingwar stages, simulateBattle drives 30207 stats, and hub pushes 30210 live", async (t) => {
+  const dir = makeTempDir(t);
+  const env = await openEnv(dir);
+  assert.ok(env.scheduler.listJobs().includes("slg-war-a-tick"), "slg-war-a-tick job must be registered");
+
+  const { account: acc1, player: p1 } = makePlayer(env, "u_wa_1", "Attacker", 60, 320000);
+  const { account: acc2, player: p2 } = makePlayer(env, "u_wa_2", "Defender", 55, 180000);
+  const makeLive = (account, player, sid) => {
+    const received = [];
+    const session = {
+      sid,
+      account,
+      player,
+      ws: { readyState: 1 },
+      send: (rid, payload) => {
+        const scFields = protocol.s1toc2.get(rid);
+        assert.ok(scFields);
+        const decoded = decodeFields(scFields, parseSCFrame(buildSCFrame(rid, encodeFields(scFields, payload))).codec);
+        received.push({ id: rid, data: decoded });
+      },
+    };
+    env.hub.attach(session);
+    return { session, received };
+  };
+  const live1 = makeLive(acc1, p1, "wa1");
+  const live2 = makeLive(acc2, p2, "wa2");
+
+  // Register both players and boost p2 score so p2 appears at index 1 in p1's enemy list
+  await callProto(env, p1, 30202);
+  await callProto(env, p2, 30202);
+  const sysAcc = env.store.getAccount("__xk_slg_war_a_system__");
+  sysAcc.slgWarADb.fworld.players[String(p2.id)].score = 9999;
+  env.store.saveAccount(sysAcc);
+  await callProto(env, p1, 30203);
+  live2.received.length = 0;
+
+  const { decoded: atkRes, pushes } = await callProto(env, p1, 30204, { i2n3dex: 1, i2s3_skip: 0 }, { withPushes: true });
+  assert.equal(atkRes.c2o3de, 1);
+  const settle = pushes.find((p) => p.id === 30207);
+  assert.ok(settle, "30204 must push 30207");
+  assert.equal(settle.decoded.p2a3ck_list.length, 1);
+  const pack = settle.decoded.p2a3ck_list[0];
+  assert.ok(pack.r2o3und_end >= 1, "simulateBattle must produce >= 1 round");
+  assert.ok(pack.p2_3stat.length >= 2, "simulateBattle must produce per-unit stats");
+  assert.ok(pack.p2_3stat.some((u) => int64Num(u.s2t3at[0]?.v) > 0), "stats must include simulated damage dealt");
+  assert.ok(live2.received.some((p) => p.id === 30210), "online defender p2 must receive live 30210 defense log push via hub");
+
+  // Force tournament timers due and trigger scheduler tick
+  const nowMs = Date.now();
+  const nowSec = Math.floor(nowMs / 1000);
+  const sysAcc2 = env.store.getAccount("__xk_slg_war_a_system__");
+  const prevRealmStage = sysAcc2.slgWarADb.realm.stage;
+  const prevPeakStage = sysAcc2.slgWarADb.realm.peakStage;
+  const prevKingStatus = sysAcc2.slgWarADb.king.battleStatus;
+  sysAcc2.slgWarADb.realm.stageNextAt = nowSec - 10;
+  sysAcc2.slgWarADb.realm.peakNextAt = nowSec - 10;
+  sysAcc2.slgWarADb.king.battleStatusEndTime = nowSec - 10;
+  env.store.saveAccount(sysAcc2);
+
+  live1.received.length = 0;
+  live2.received.length = 0;
+  await env.scheduler.runTick(nowMs);
+
+  const sysAfter = env.store.getAccount("__xk_slg_war_a_system__");
+  assert.notEqual(sysAfter.slgWarADb.realm.stage, prevRealmStage, "realmwar stage must advance automatically");
+  assert.notEqual(sysAfter.slgWarADb.realm.peakStage, prevPeakStage, "peak realmwar stage must advance automatically");
+  assert.notEqual(sysAfter.slgWarADb.king.battleStatus, prevKingStatus, "kingwar battleStatus must advance automatically");
+  assert.ok(live1.received.some((p) => p.id === 21501), "live session must receive 21501 broadcast");
+  assert.ok(live1.received.some((p) => p.id === 21523), "live session must receive 21523 broadcast");
+  assert.ok(live1.received.some((p) => p.id === 31402), "live session must receive 31402 broadcast");
+  assert.ok(live2.received.some((p) => p.id === 21523), "second online session must receive 21523 broadcast");
 });

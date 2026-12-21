@@ -29,7 +29,8 @@ import {
   safePlayerBrief,
   registerHandlers,
 } from "../ext-helpers.js";
-import { ensureCore } from "../core/state.js";
+import { ensureCore, heroPower } from "../core/state.js";
+import { simulateBattle } from "../battle/engine.js";
 
 const MODULE_PATH = "systems/activities/act-core-c.js";
 const SYS_UID = "__xk_activities_c_system__";
@@ -146,6 +147,7 @@ function getCoreC(player) {
 
 function freshGlobalDb() {
   return {
+    nextReplayId: 1,
     lbRanks: {},
     nyPlayerRanks: {},
     nyGuildRanks: {},
@@ -155,6 +157,7 @@ function freshGlobalDb() {
 
 function loadActDb(store) {
   const { acc, db } = loadGlobalDb(store, SYS_UID, DB_FIELD, freshGlobalDb);
+  if (!Number.isFinite(db.nextReplayId) || db.nextReplayId < 1) db.nextReplayId = 1;
   for (const k of ["lbRanks", "nyPlayerRanks", "nyGuildRanks", "nyLotteryLogs"]) {
     if (!db[k] || typeof db[k] !== "object" || Array.isArray(db[k])) db[k] = {};
   }
@@ -252,6 +255,7 @@ function getLbBossCfg(config, actId) {
   const s9 = cfg?.["9"] || {};
   const maxWave = Math.max(1, toNum(s1.max_wave?.v2a3lue, 20));
   const maxLimit = Math.max(1, toNum(s1.max_limit?.v2a3lue, 19));
+  const battleRound = Math.max(1, toNum(s1.b2a3ttle_round?.v2a3lue, 15));
   let bossRow = null;
   for (const r of Object.values(s2)) {
     if (toNum(r?.a2c3t_id, 0) === actId) {
@@ -270,7 +274,7 @@ function getLbBossCfg(config, actId) {
   const waveRows = Object.values(s9)
     .filter((r) => toNum(r?.w2a3ve, 0) > 0)
     .sort((a, b) => toNum(a.w2a3ve, 0) - toNum(b.w2a3ve, 0));
-  return { maxWave, bossId, skillId, rewards, gainRows, waveRows, replaceMap: s6 };
+  return { maxWave, battleRound, bossId, skillId, rewards, gainRows, waveRows, replaceMap: s6 };
 }
 
 function getPurchasedMap(player) {
@@ -374,6 +378,28 @@ function computePlayerRankList(bucketMap, callerId) {
   return { list, myPos, myScore };
 }
 
+function resolveLbLineupHeroes(player, config, coreC) {
+  const { core } = ensureCore(player, config);
+  const owned = Array.isArray(core.heroes?.list) ? core.heroes.list : [];
+  const byBase = new Map();
+  const byUid = new Map();
+  for (const h of owned) {
+    const uid = toNum(h?.i2d, 0);
+    if (uid > 0) byUid.set(uid, h);
+    const bid = toNum(h?.b2a3se_id, 0);
+    if (bid <= 0) continue;
+    const prev = byBase.get(bid);
+    if (!prev || toNum(h.f2c, 0) > toNum(prev.f2c, 0)) byBase.set(bid, h);
+  }
+  const picked = [];
+  for (const entry of Array.isArray(coreC.lbLineup) ? coreC.lbLineup : []) {
+    const id = toNum(entry?.id, 0);
+    const hero = byUid.get(id) || byBase.get(id);
+    if (hero) picked.push(hero);
+  }
+  return picked.length > 0 ? picked.slice(0, 6) : owned.slice(0, 6);
+}
+
 function computeLbLineupPower(player, config, reqList) {
   const { core } = ensureCore(player, config);
   const owned = Array.isArray(core.heroes?.list) ? core.heroes.list : [];
@@ -402,16 +428,14 @@ function computeLbLineupPower(player, config, reqList) {
     saved.push({ pos, id });
     const hero = byUid.get(id) || byBase.get(id);
     if (hero) {
-      fc += Math.max(100, toNum(hero.f2c, 0));
+      const hFc = toNum(hero.f2c, 0) > 0 ? toNum(hero.f2c, 0) : heroPower(hero, config);
+      fc += Math.max(100, hFc);
       maxLv = Math.max(maxLv, toNum(hero.l2e3vel, 1));
     } else {
       const def = h2[String(id)];
-      let sum = 0;
-      if (def?.a2t3tr && typeof def.a2t3tr === "object") {
-        for (const v of Object.values(def.a2t3tr)) sum += toNum(v, 0);
-      }
-      fc += Math.max(500, sum || toNum(player?.level, 1) * 200);
-      maxLv = Math.max(maxLv, toNum(player?.level, 1));
+      const lv = Math.max(1, toNum(player?.level, 1));
+      fc += def ? Math.max(500, heroPower({ b2a3se_id: id, l2e3vel: lv }, config)) : Math.max(500, lv * 200);
+      maxLv = Math.max(maxLv, lv);
     }
   }
   if (!saved.length) {
@@ -1088,21 +1112,57 @@ export default {
       },
       {
         id: 23651,
-        status: "partial",
-        note: "Linkage boss challenge (direct hurt calc & rank update; no 23655 replay stream)",
+        status: "implemented",
+        note: "Linkage boss challenge via simulateBattle (yy_byp_boss_cfg[1,4], battle_type=97), replay saved, rank updated, and 23655 replay pushed",
         fn(ctx) {
           const actId = toNum(ctx.data?.act_id, 0);
           if (actId <= 0) return fillReply(protocol, 23651, failCode("活动不存在", { hurt: "0~0" }));
           const cfg = getLbBossCfg(ctx.config, actId);
+          const bossId = toNum(ctx.data?.boss_id, cfg.bossId) || cfg.bossId;
           const coreC = getCoreC(ctx.player);
           const st = ensureLbBossState(coreC, actId, todayKey(nowMs(ctx)));
           const brief = safePlayerBrief(ctx.player);
           const baseFc = Math.max(brief.fc, toNum(coreC.lbFc, 0));
           const skillRow = cfg.gainRows.find((r) => toNum(r.soul_level, -1) === toNum(st.soulLv, 1));
-          const atkBonus = skillRow?.b2a3se_attr?.["27"] ? toNum(skillRow.b2a3se_attr["27"], 0) / 10000 : 0.25;
-          const hurt = Math.max(1000, Math.floor(baseFc * (1.2 + atkBonus)));
+          const atkBonusPct = skillRow?.b2a3se_attr?.["27"] ? toNum(skillRow.b2a3se_attr["27"], 0) / 100 : 25;
+
+          const { acc: dbAcc, db } = loadActDb(ctx.store);
+          const replayId = db.nextReplayId++;
+          const atkHeroes = resolveLbLineupHeroes(ctx.player, ctx.config, coreC);
+          const sim = simulateBattle({
+            player: ctx.player,
+            config: ctx.config,
+            atkHeroes: atkHeroes.length > 0 ? atkHeroes : undefined,
+            atkFc: baseFc,
+            atkBonusPct,
+            defHeroes: [{
+              i2d: 9001,
+              b2a3se_id: bossId,
+              n2a3me: "联动BOSS",
+              l2e3vel: Math.max(1, toNum(coreC.lbLev, brief.level)),
+              s2t3ar: 10,
+              s2t3age: 5,
+              f2c: Math.max(5000, Math.round(baseFc * 0.6)),
+              a2t3tr_list: [
+                { k2e3y: 2, v2a3lue: Math.max(25000, baseFc * 3) },
+                { k2e3y: 3, v2a3lue: Math.max(10, Math.round(baseFc * 0.01)) },
+                { k2e3y: 4, v2a3lue: Math.max(5, Math.round(baseFc * 0.008)) },
+                { k2e3y: 5, v2a3lue: 10 },
+              ],
+            }],
+            monId: bossId,
+            enemyName: "联动BOSS",
+            isBoss: true,
+            maxRounds: cfg.battleRound,
+            playId: replayId,
+            battleType: 97, // bc1eBzTp.linkageboss
+            seed: brief.id * 100003 + actId + replayId,
+            saveReplay: true,
+          });
+          const hurt = Math.max(1000, sim.totalDamageDealt);
           st.todayAccHurt += hurt;
           st.lastHurt = hurt;
+          st.lastReplayId = replayId;
           st.lastChallengeAt = nowSec(ctx);
           if (st.todayAccHurt > st.maxHistoryHurt) st.maxHistoryHurt = st.todayAccHurt;
           let wave = 1;
@@ -1114,7 +1174,6 @@ export default {
           st.wave = Math.max(toNum(st.wave, 1), clampInt(wave, 1, cfg.maxWave));
           savePlayer(ctx);
 
-          const { acc: dbAcc, db } = loadActDb(ctx.store);
           const rKey = String(actId);
           if (!db.lbRanks[rKey] || typeof db.lbRanks[rKey] !== "object") db.lbRanks[rKey] = {};
           const pKey = String(brief.id);
@@ -1130,6 +1189,27 @@ export default {
             updatedAt: nowSec(ctx),
           };
           saveGlobalDb(ctx.store, dbAcc);
+
+          const push23655 = {
+            result: sim.resultCode,
+            reward: [],
+            replay_id: toInt64Str(sim.playId),
+            battle_type: 97,
+            round_end: clampInt(sim.roundEnd, 1, 255),
+            round_max: clampInt(sim.roundMax, 1, 255),
+            objects: sim.o2b3jects,
+            p_stat: sim.p2_3stat,
+            hurt: toInt64Str(hurt),
+            max_history_hurt: toInt64Str(st.maxHistoryHurt),
+            act_id: actId,
+            add_score: clampInt(hurt, 0, 2147483647),
+            wave: clampInt(st.wave, 1, cfg.maxWave),
+          };
+          if (typeof ctx.send === "function") {
+            ctx.send(23655, push23655);
+          } else if (ctx.session && typeof ctx.session.send === "function") {
+            ctx.session.send(23655, fillReply(protocol, 23655, push23655));
+          }
 
           return fillReply(protocol, 23651, okCode({ hurt: toInt64Str(hurt) }));
         },
@@ -1181,8 +1261,8 @@ export default {
       },
       {
         id: 23657,
-        status: "partial",
-        note: "Linkage boss lineup save & simplified power calculation",
+        status: "implemented",
+        note: "Linkage boss lineup save using real hero f2c / heroPower and consumed by 23651 simulateBattle",
         fn(ctx) {
           const coreC = getCoreC(ctx.player);
           const { saved, fc, lev } = computeLbLineupPower(ctx.player, ctx.config, ctx.data?.list);
@@ -2365,6 +2445,114 @@ export default {
       },
     ];
 
-    return registerHandlers(dispatch, protocol, defs, MODULE_PATH);
+    const count = registerHandlers(dispatch, protocol, defs, MODULE_PATH);
+    const scheduler = deps?.scheduler || dispatch?.scheduler;
+    if (scheduler && typeof scheduler.registerJob === "function") {
+      scheduler.registerJob("act-core-c:daily-reset", {
+        onDay(tickCtx) {
+          const hub = tickCtx?.hub || deps?.hub || dispatch?.hub;
+          if (!hub || typeof hub.forEachOnline !== "function") return;
+          const ms = tickCtx?.nowMs ?? Date.now();
+          const dk = todayKey(ms);
+          hub.forEachOnline((onlineSession) => {
+            const op = onlineSession?.player;
+            const cc = op?.state?.activities?.coreC;
+            if (!cc) return;
+            for (const actIdStr of Object.keys(cc.lbBoss || {})) {
+              const actId = toNum(actIdStr, DEFAULT_LB_BOSS_ACT);
+              const cfg = getLbBossCfg(deps?.config, actId);
+              const st = ensureLbBossState(cc, actId, dk);
+              hub.sendToPlayer(op.id, 23650, {
+                act_id: actId,
+                boss_list: [{ boss_id: cfg.bossId }],
+                max_history_hurt: toInt64Str(st.maxHistoryHurt),
+                today_acc_hurt: toInt64Str(st.todayAccHurt),
+                soul_lv: Math.max(0, toNum(st.soulLv, 1)),
+                skill: Math.max(1, toNum(st.skill, cfg.skillId)),
+                reward: cfg.rewards.map((r) => {
+                  const rid = toNum(r.i2d, 0);
+                  const need = toNum(r.hurt, 0);
+                  const state = st.claimedIds[String(rid)] ? 2 : st.todayAccHurt >= need ? 1 : 0;
+                  return { id: rid, hurt: toInt64Str(need), state };
+                }),
+                wave: clampInt(st.wave, 1, cfg.maxWave),
+                dan_list: [],
+              });
+            }
+            for (const actIdStr of Object.keys(cc.calendar || {})) {
+              const actId = toNum(actIdStr, DEFAULT_CALENDAR_ACT);
+              const st = ensureCalendarState(cc, actId, dk);
+              hub.sendToPlayer(op.id, 23695, { act_id: actId, sign: clampInt(st.signed, 0, 1) });
+            }
+            for (const actIdStr of Object.keys(cc.heroAcc || {})) {
+              const actId = toNum(actIdStr, DEFAULT_HERO_ACC_ACT);
+              const rows = getHeroAccRows(deps?.config, actId);
+              const st = ensureHeroAccState(cc, actId, dk, rows, op, ms);
+              hub.sendToPlayer(op.id, 32300, {
+                activity_id: actId,
+                list: rows.map((r, idx) => {
+                  const tid = toNum(r.key_id, 0);
+                  const target = toNum(r.v2a3lue, 0);
+                  const value = idx === 0 ? st.todayCharge : st.completedDays;
+                  return { task_id: tid, value, statue: st.claimedIds[String(tid)] ? 2 : value >= target ? 1 : 0 };
+                }),
+              });
+            }
+            for (const actIdStr of Object.keys(cc.tdTask || {})) {
+              const actId = toNum(actIdStr, DEFAULT_TD_TASK_ACT);
+              const rows = getTdTaskRows(deps?.config, actId);
+              const st = ensureTdTaskState(cc, actId, dk, rows, op, ms);
+              hub.sendToPlayer(op.id, 32311, {
+                activity_id: actId,
+                task_list: rows.map((r) => {
+                  const tid = toNum(r.t2a3sk_id, 0);
+                  const target = Math.max(1, toNum(r.v2a3l, 1));
+                  const value = toNum(st.progress[String(tid)], 0);
+                  return { id: tid, value, target_value: target, status: st.claimedIds[String(tid)] ? 2 : value >= target ? 1 : 0 };
+                }),
+              });
+            }
+          });
+        },
+        onWeek(tickCtx) {
+          const hub = tickCtx?.hub || deps?.hub || dispatch?.hub;
+          if (!hub || typeof hub.forEachOnline !== "function") return;
+          const ms = tickCtx?.nowMs ?? Date.now();
+          const dk = todayKey(ms);
+          const wk = weekKey(ms);
+          hub.forEachOnline((onlineSession) => {
+            const op = onlineSession?.player;
+            const cc = op?.state?.activities?.coreC;
+            if (!cc) return;
+            for (const actIdStr of Object.keys(cc.lOrder || {})) {
+              const actId = toNum(actIdStr, DEFAULT_LORDER_ACT);
+              const cfg = getLOrderCfg(deps?.config, actId);
+              const st = ensureLOrderState(cc, actId, dk, wk, op, cfg.expCfg);
+              hub.sendToPlayer(op.id, 23685, {
+                activity_id: actId,
+                lev: st.lev,
+                exp: st.exp,
+                buy_statue: st.buyStatue,
+                stage: st.stage,
+                lev_data: cfg.rows.map((r) => ({ lev: toNum(r.l2e3v, 0), num: 1 })),
+                list: cfg.rows.map((r) => {
+                  const gid = toNum(r.i2d, 0);
+                  const needLv = toNum(r.l2e3v, 0);
+                  return {
+                    gift_id: gid,
+                    free_statue: st.claimedFree[String(gid)] ? 2 : st.lev >= needLv ? 1 : 0,
+                    statue: st.claimedCharge[String(gid)] ? 2 : st.buyStatue === 1 && st.lev >= needLv ? 1 : 0,
+                  };
+                }),
+                task_status: st.taskStatus,
+                week_count: clampInt(st.weekCount, 0, 127),
+                day_count: clampInt(st.dayCount, 0, 127),
+              });
+            }
+          });
+        },
+      });
+    }
+    return count;
   },
 };

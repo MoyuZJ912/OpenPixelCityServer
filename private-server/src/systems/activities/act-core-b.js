@@ -28,6 +28,7 @@ import {
   safePlayerBrief,
   registerHandlers,
 } from "../ext-helpers.js";
+import { simulateBattle } from "../battle/engine.js";
 
 const DEFAULT_PATH = "systems/activities/act-core-b.js";
 const SYS_UID = "__xk_activities_b_system__";
@@ -332,16 +333,23 @@ function handle23530(ctx) {
   );
   const prev = map[String(brief.id)];
   const val = Math.max(rawVal, toNum(prev?.val, 0));
-  if (val > 0 || prev) {
-    map[String(brief.id)] = {
-      id: brief.id,
-      name: brief.name,
-      lev: brief.level,
-      show: playerShowStr(ctx.player),
-      officer: playerOfficer(ctx.player),
-      val,
-      flag: toNum(b.rechargeHide, 0),
-    };
+  const nextEntry = {
+    id: brief.id,
+    name: brief.name,
+    lev: brief.level,
+    show: playerShowStr(ctx.player),
+    officer: playerOfficer(ctx.player),
+    val,
+    flag: toNum(b.rechargeHide, 0),
+  };
+  const changed = !prev
+    || prev.val !== nextEntry.val
+    || prev.name !== nextEntry.name
+    || prev.lev !== nextEntry.lev
+    || prev.officer !== nextEntry.officer
+    || prev.flag !== nextEntry.flag;
+  if ((val > 0 || prev) && changed) {
+    map[String(brief.id)] = nextEntry;
     saveGlobalDb(ctx.store, acc);
   }
 
@@ -567,23 +575,62 @@ function handle23538(ctx) {
 }
 
 function handle23539(ctx) {
-  const { actId, bossRow, st, soulLv, maxLimit } = getTrialState(ctx, ctx.data?.act_id);
+  const { cfg, actId, bossRow, st, soulLv, maxLimit } = getTrialState(ctx, ctx.data?.act_id);
   const bossId = toNum(ctx.data?.boss_id, toNum(bossRow.m2o3del_id, 505010));
   if (bossId <= 0) return fail(ctx.proto, 23539, "invalid boss_id", { hurt: 0 });
 
   const brief = safePlayerBrief(ctx.player);
   const heroes = playerHeroes(ctx.player);
   const aidCount = Array.isArray(ctx.data?.aid_list) ? Math.min(ctx.data.aid_list.length, 5) : 0;
-  const baseHurt = Math.max(1500, Math.floor(brief.fc * (0.4 + Math.min(heroes.length, 6) * 0.08 + aidCount * 0.05)));
-  const soulBonus = 1 + soulLv * 0.05;
-  const hurt = Math.max(1000, Math.floor(baseHurt * soulBonus));
+  const skillId = toNum(bossRow.s2k3ill_id, 1);
+  const soulRows = cfg?.[4] && typeof cfg[4] === "object" ? Object.values(cfg[4]) : [];
+  const soulRow = soulRows.find(
+    (r) => r && toNum(r.s2k3ill_id, 0) === skillId && toNum(r.soul_level, -1) === soulLv,
+  );
+  const soulAtkBonusPct = soulRow?.b2a3se_attr?.["27"]
+    ? toNum(soulRow.b2a3se_attr["27"], 0) / 100
+    : 25 + soulLv * 5;
+  const battleRound = Math.max(1, cfgConstVal(cfg, "battle_round", 15));
+  const atkBonusPct = soulAtkBonusPct + aidCount * 5;
+  const baseFc = Math.max(1500, brief.fc);
+
+  const { acc, db } = loadDb(ctx.store);
+  const recordId = db.nextRecordId++;
+  const sim = simulateBattle({
+    player: ctx.player,
+    config: ctx.config,
+    atkHeroes: heroes.length > 0 ? heroes.slice(0, 6) : undefined,
+    atkFc: baseFc,
+    atkBonusPct,
+    defHeroes: [{
+      i2d: 9001,
+      b2a3se_id: bossId,
+      n2a3me: "神魔试炼BOSS",
+      l2e3vel: Math.max(1, brief.level),
+      s2t3ar: 10,
+      s2t3age: 5,
+      f2c: Math.max(5000, Math.round(baseFc * 0.6)),
+      a2t3tr_list: [
+        { k2e3y: 2, v2a3lue: Math.max(25000, baseFc * 3) },
+        { k2e3y: 3, v2a3lue: Math.max(10, Math.round(baseFc * 0.01)) },
+        { k2e3y: 4, v2a3lue: Math.max(5, Math.round(baseFc * 0.008)) },
+        { k2e3y: 5, v2a3lue: 10 },
+      ],
+    }],
+    monId: bossId,
+    enemyName: "神魔试炼BOSS",
+    isBoss: true,
+    maxRounds: battleRound,
+    playId: recordId,
+    seed: brief.id * 100003 + actId + st.logs.length,
+    saveReplay: true,
+  });
+  const hurt = Math.max(1000, sim.totalDamageDealt);
 
   st.maxTodayHurt = Math.max(st.maxTodayHurt, hurt);
   st.maxHistoryHurt = Math.max(st.maxHistoryHurt, hurt);
   st.todayAccHurt += hurt;
 
-  const { acc, db } = loadDb(ctx.store);
-  const recordId = db.nextRecordId++;
   const snapHeroes = heroes.slice(0, 6).map((h) => ({
     i2d: toNum(h.i2d),
     b2a3se_id: toNum(h.b2a3se_id),
@@ -2602,7 +2649,7 @@ export default {
       { id: 23534, status: "implemented", fn: handle23534, note: "limited star-up task claim" },
       { id: 23536, status: "implemented", fn: handle23536, note: "fantasy hero fashion gift info (yy_fantasy_hero_cfg[2])" },
       { id: 23538, status: "implemented", fn: handle23538, note: "god/demon trial info (yy_god_demon_trial_cfg)" },
-      { id: 23539, status: "implemented", fn: handle23539, note: "god/demon trial battle & hurt log" },
+      { id: 23539, status: "implemented", fn: handle23539, note: "god/demon trial simulateBattle (yy_god_demon_trial_cfg[1,4]) & hurt log" },
       { id: 23540, status: "implemented", fn: handle23540, note: "god/demon trial daily hurt reward claim" },
       { id: 23541, status: "implemented", fn: handle23541, note: "god/demon trial battle logs" },
       { id: 23542, status: "implemented", fn: handle23542, note: "god/demon trial personal rank" },
@@ -2662,6 +2709,46 @@ export default {
       { id: 23644, status: "implemented", fn: handle23644, note: "badge activity buy progress" },
     ];
 
-    return registerHandlers(dispatch, protocol, defs, DEFAULT_PATH);
+    const count = registerHandlers(dispatch, protocol, defs, DEFAULT_PATH);
+    const scheduler = deps?.scheduler || dispatch?.scheduler;
+    if (scheduler && typeof scheduler.registerJob === "function") {
+      scheduler.registerJob("act-core-b:daily-reset", {
+        onDay(tickCtx) {
+          const hub = tickCtx?.hub || deps?.hub || dispatch?.hub;
+          if (!hub || typeof hub.forEachOnline !== "function") return;
+          hub.forEachOnline((onlineSession) => {
+            const op = onlineSession?.player;
+            if (!op?.state?.activities?.coreB) return;
+            const fakeCtx = {
+              player: op,
+              config: deps?.config,
+              store: deps?.store,
+              proto: protocol,
+              now: tickCtx?.nowMs ?? Date.now(),
+              serverNow: Math.floor((tickCtx?.nowMs ?? Date.now()) / 1000),
+              data: {},
+            };
+            const cb = op.state.activities.coreB;
+            for (const actId of Object.keys(cb.trial || {})) {
+              fakeCtx.data = { act_id: toNum(actId, 0) };
+              hub.sendToPlayer(op.id, 23538, handle23538(fakeCtx));
+            }
+            for (const actId of Object.keys(cb.targetSign || {})) {
+              fakeCtx.data = { activity_id: toNum(actId, 0) };
+              hub.sendToPlayer(op.id, 23575, handle23575(fakeCtx));
+            }
+            for (const actId of Object.keys(cb.targetTask || {})) {
+              fakeCtx.data = { activity_id: toNum(actId, 0) };
+              hub.sendToPlayer(op.id, 23579, handle23579(fakeCtx));
+            }
+            for (const actId of Object.keys(cb.limitGift || {})) {
+              fakeCtx.data = { activity_id: toNum(actId, 0) };
+              hub.sendToPlayer(op.id, 23583, handle23583(fakeCtx));
+            }
+          });
+        },
+      });
+    }
+    return count;
   },
 };

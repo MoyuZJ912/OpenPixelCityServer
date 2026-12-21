@@ -205,7 +205,7 @@ function syncSelfCartToDb(ctx, db, st) {
     level: brief.level,
     fc: brief.fc,
     show: buildShowStr(ctx.player),
-    officer: 0,
+    officer: Math.max(1, toNum(ctx.player?.state?.economy?.officer?.level, 1)),
     state: st.state,
     security: st.security,
     horse: st.horse,
@@ -553,7 +553,7 @@ export function createGranaryHandlers(protocol) {
         st.coolTime = now + cdSec;
         target.updatedAt = now;
         if (!Array.isArray(target.receivedLogs)) target.receivedLogs = [];
-        target.receivedLogs.unshift({
+        const logItem = {
           id: allocLogId(db),
           type,
           playerId: selfBrief.id,
@@ -561,13 +561,37 @@ export function createGranaryHandlers(protocol) {
           serverId: SERVER_ID,
           value: delta,
           time: now,
-        });
+        };
+        target.receivedLogs.unshift(logItem);
         if (target.receivedLogs.length > MAX_LOGS) target.receivedLogs.length = MAX_LOGS;
 
         grantItems(ctx, getInteractReward(ctx.config, type));
         syncSelfCartToDb(ctx, db, st);
         saveGlobalDb(ctx.store, acc);
         savePlayer(ctx);
+
+        // 实时通知在线马车主人（安全度变更 31910 + 互动日志 31905）
+        if (!target.isNpc && target.id !== selfBrief.id && ctx.hub && typeof ctx.hub.sendToPlayer === "function") {
+          if (protocol.s1toc2.has(31910)) {
+            ctx.hub.sendToPlayer(target.id, 31910, fillReply(protocol, 31910, {
+              i2d: toInt64Str(target.id),
+              s2e3curity: clampInt(target.security, 0, 100),
+            }));
+          }
+          if (protocol.s1toc2.has(31905)) {
+            ctx.hub.sendToPlayer(target.id, 31905, fillReply(protocol, 31905, {
+              t2y3pe: type,
+              i2n3teract_list: [{
+                i2d: toNum(logItem.id, 1),
+                p2l3ayer_id: toInt64Str(logItem.playerId),
+                n2a3me: logItem.name || "",
+                s2e3rver_id: logItem.serverId || SERVER_ID,
+                v2a3lue: toNum(logItem.value, 0),
+                t2i3me: toInt64Str(logItem.time),
+              }],
+            }));
+          }
+        }
 
         return fillReply(protocol, 31904, {
           c2o3de: 1,
@@ -742,4 +766,53 @@ export function createGranaryHandlers(protocol) {
       },
     },
   ];
+}
+
+/** 周期调度任务（每 30s）：结算已到达粮仓马车（state 1 -> 2）并通过 hub 实时推送 31900。 */
+export function runLandSchedulerTick(tickCtx) {
+  const { store, protocol, hub } = tickCtx || {};
+  if (!store || !protocol) return { arrivedCarts: 0 };
+  const now = toNum(tickCtx.nowSec, Math.floor(Date.now() / 1000));
+  const { acc, db } = loadLandDb(store);
+  let dirty = false;
+  let arrivedCarts = 0;
+
+  for (const cart of Object.values(db.granary?.carts || {})) {
+    if (!cart || cart.isNpc) continue;
+    if (cart.state === 1 && toNum(cart.arriveTime, 0) > 0 && now >= toNum(cart.arriveTime, 0)) {
+      cart.state = 2;
+      cart.updatedAt = now;
+      dirty = true;
+      arrivedCarts++;
+      let pSt = null;
+      if (typeof store.getPlayer === "function") {
+        const p = store.getPlayer(cart.id);
+        pSt = p?.state?.slg?.land?.granary;
+        if (pSt) {
+          pSt.state = 2;
+          store.savePlayer?.(p);
+        }
+      }
+      if (hub && typeof hub.sendToPlayer === "function" && protocol.s1toc2.has(31900)) {
+        hub.sendToPlayer(cart.id, 31900, fillReply(protocol, 31900, {
+          i2d: toInt64Str(cart.id),
+          n2a3me: cart.name || "",
+          s2e3rver_id: cart.serverId || SERVER_ID,
+          s2t3ate: 2,
+          s2e3curity: clampInt(cart.security, 0, 100),
+          t2r3ansport_times: clampInt(pSt?.transportTimes ?? 0, 0, 127),
+          r2e3fresh_times: clampInt(pSt?.refreshTimes ?? 0, 0, 127),
+          d2i3sturb_times: clampInt(pSt?.disturbTimes ?? 0, 0, 127),
+          a2s3sist_times: clampInt(pSt?.assistTimes ?? 0, 0, 127),
+          h2o3rse: clampInt(cart.horse, 1, 3),
+          b2u3y_times: clampInt(pSt?.buyTimes ?? 0, 0, 127),
+          t2i3me: toInt64Str(cart.arriveTime || 0),
+          s2h3ow: cart.show || [],
+          c2o3ol_time: toInt64Str(pSt?.coolTime || 0),
+        }));
+      }
+    }
+  }
+  if (dirty) saveGlobalDb(store, acc);
+  return { arrivedCarts };
 }

@@ -1,7 +1,7 @@
 // SLG War Batch B 入口（mazectrl.ts + kfdanctrl.ts + jzhyctrl.ts + 缺失协议 32000 — 共 49 条 C->S 协议）
 import { registerHandlers } from "../ext-helpers.js";
 import { buildMazeHandlers } from "./war-b-maze.js";
-import { buildKfdanHandlers } from "./war-b-kfdan.js";
+import { buildKfdanHandlers, runWarBWeekTick } from "./war-b-kfdan.js";
 import { buildJzhyHandlers } from "./war-b-jzhy.js";
 import { buildMissingHandlers } from "./war-b-missing.js";
 
@@ -18,6 +18,13 @@ export default {
       ...buildJzhyHandlers({ protocol }),
       ...buildMissingHandlers({ protocol }),
     ];
-    return registerHandlers(dispatch, protocol, defs, DEFAULT_PATH);
+    const registered = registerHandlers(dispatch, protocol, defs, DEFAULT_PATH);
+    if (deps?.scheduler && typeof deps.scheduler.registerJob === "function") {
+      deps.scheduler.registerJob("slg-war-b-tick", {
+        intervalMs: 0,
+        onWeek: (tickCtx) => runWarBWeekTick({ ...tickCtx, protocol }),
+      });
+    }
+    return registered;
   },
 };

@@ -11,6 +11,8 @@ import { loadProtocol, encodeFields, decodeFields } from "../../src/codec/index.
 import { loadConfigs } from "../../src/config/index.js";
 import { createStore } from "../../src/storage/index.js";
 import { createDispatcher } from "../../src/systems/dispatch.js";
+import { createSessionHub } from "../../src/ws/hub.js";
+import { createScheduler } from "../../src/systems/scheduler.js";
 import actCoreA from "../../src/systems/activities/act-core-a.js";
 import { ensureCore, addBagItem, bagCount, addCurrency, getCurrency, addHeroByBase } from "../../src/systems/core/state.js";
 
@@ -93,7 +95,7 @@ test("systems/activities/act-core-a: 75 协议注册、编解码往返、业务�
   const { log, store, dispatch } = makeHarness(dataDir, protocol, config);
   const count = await actCoreA.register(dispatch, { protocol, store, config, log });
 
-  await t.test("注册数量、路径与状态分布正确（65 + 10 = 75，64 implemented + 11 partial）", () => {
+  await t.test("注册数量、路径与状态分布正确（65 + 10 = 75，65 implemented + 10 partial）", () => {
     assert.equal(count, 75);
     assert.equal(dispatch.handlers.size, 75);
     let implCount = 0;
@@ -114,8 +116,8 @@ test("systems/activities/act-core-a: 75 协议注册、编解码往返、业务�
       else if (meta.status === "partial") partialCount++;
       else assert.fail(`unexpected status ${meta.status} for ${id}`);
     }
-    assert.equal(implCount, 64);
-    assert.equal(partialCount, 11);
+    assert.equal(implCount, 65);
+    assert.equal(partialCount, 10);
     t.diagnostic(`registered=${count} implemented=${implCount} partial=${partialCount}`);
   });
 
@@ -194,7 +196,9 @@ test("systems/activities/act-core-a: 75 协议注册、编解码往返、业务�
     const r23458 = (await sB.call(dispatch, 23458, { a2c3tivity_id: 10011390 })).decoded;
     assert.ok(r23458.l2i3st.length > 0 && r23458.l2i3st[0].p2r3eview > 0);
     const r23461 = (await sB.call(dispatch, 23461, { a2c3tivity_id: 10000140 })).decoded;
-    assert.ok(r23461.l2i3st.length > 0 && r23461.l2i3st[0].p2r3eview > 0);
+    assert.equal(r23461.l2i3st.length, 7);
+    assert.equal(r23461.l2i3st[0].c2h3arge_id, 121001);
+    assert.equal(r23461.l2i3st[0].p2r3eview, 105010);
     const r23463 = (await sB.call(dispatch, 23463, { a2c3tivity_id: 10000110 })).decoded;
     assert.ok(r23463.l2o3ss.length > 0);
     const r23479 = (await sB.call(dispatch, 23479, { a2c3tivity_id: 10010240 })).decoded;
@@ -243,6 +247,14 @@ test("systems/activities/act-core-a: 75 协议注册、编解码往返、业务�
     assert.equal((await sB.call(dispatch, 22210, { i2d: 1 })).decoded.c2o3de, 0);
     assert.equal((await sB.call(dispatch, 22210, { i2d: 9999 })).decoded.c2o3de, 0);
 
+    // 23461 同步 22210 领取（id=1）及 economy.recharge.purchased（121002 -> id=2）
+    if (!playerB.state.economy) playerB.state.economy = {};
+    if (!playerB.state.economy.recharge) playerB.state.economy.recharge = { purchased: {} };
+    playerB.state.economy.recharge.purchased["121002"] = 1;
+    const gm = (await sB.call(dispatch, 23461, { a2c3tivity_id: 10000140 })).decoded;
+    assert.ok(gm.r2e3ward.some((x) => x.i2d === 1), "23461 should mirror 22210 claim for sheet 7");
+    assert.ok(gm.r2e3ward.some((x) => x.i2d === 2), "23461 should sync recharge purchased 121002");
+
     const gBefore2 = getCurrency(core, "g2o3ld");
     assert.equal((await sB.call(dispatch, 23149, { i2d: 1 })).decoded.c2o3de, 1);
     assert.equal((await sB.call(dispatch, 23149, { i2d: 1 })).decoded.c2o3de, 0);
@@ -253,6 +265,15 @@ test("systems/activities/act-core-a: 75 协议注册、编解码往返、业务�
     const pre = (await sB.call(dispatch, 23413, { a2c3tivity_id: 10000010 })).decoded;
     assert.equal(pre.l2i3mit_star, 5);
     assert.deepEqual(pre.l2i3mit_ids, []); // 客户端视为禁用列表，不应包含正常五星英雄
+    const tier2 = pre.l2i3st.find((x) => x.i2d === 2);
+    assert.equal(tier2.c2h3arge_id, 108101); // 真实 c4h5arge_cfg[1] 自选升星（6元）
+    assert.equal(tier2.m2o3ney, 6);
+    assert.equal(tier2.b2u3y, 0);
+    if (!playerB.state.economy) playerB.state.economy = {};
+    if (!playerB.state.economy.recharge) playerB.state.economy.recharge = { purchased: {} };
+    playerB.state.economy.recharge.purchased["108101"] = 1;
+    const prePaid = (await sB.call(dispatch, 23413, { a2c3tivity_id: 10000010 })).decoded;
+    assert.equal(prePaid.l2i3st.find((x) => x.i2d === 2).b2u3y, 1);
     const heroCfg = config.get("h4e5ro_cfg")["2"];
     const lowStar = Object.values(heroCfg).find((h) => Number(h.s2t3ar_first) > 0 && Number(h.s2t3ar_first) < 5);
     if (lowStar) {
@@ -495,6 +516,10 @@ test("systems/activities/act-core-a: 75 协议注册、编解码往返、业务�
     assert.equal((await sB.call(dispatch, 23496, { activity_id: 10000150 })).decoded.times, 2);
     assert.equal((await sB.call(dispatch, 23496, { activity_id: 10000150 })).decoded.times, 3);
     assert.equal((await sB.call(dispatch, 23496, { activity_id: 10000150 })).decoded.code, 0);
+    assert.ok(
+      Object.keys(playerB.state.miscExt?.battle?.replays || {}).length > 0,
+      "23496 should persist simulateBattle replay",
+    );
 
     const board = (await sB.call(dispatch, 23499, { activity_id: 10000150 })).decoded;
     // playerA 在全量往返测试中已挑战过 1 次，此处应包含甲乙两名玩家且按分数降序排列
@@ -547,5 +572,35 @@ test("systems/activities/act-core-a: 75 协议注册、编解码往返、业务�
     assert.equal(claw.l2i3st.find((s) => s.p2o3s === 8).g2a3in[0].b2a3se_id, 20210200);
     const sb = (await sB2.call(dispatch2, 23499, { activity_id: 10000150 })).decoded;
     assert.equal(sb.list.length, 2);
+  });
+
+  await t.test("hub 实时推送全服限量礼包库存变更 & scheduler 每日重置推送", async () => {
+    const hub = createSessionHub({ protocol, store, log });
+    const scheduler = createScheduler({ log, ctx: { hub } });
+    const dispatchH = createDispatcher({ protocol, store, config, hub, scheduler, log });
+    await actCoreA.register(dispatchH, { protocol, store, config, hub, scheduler, log });
+    assert.ok(scheduler.listJobs().includes("act-core-a:daily-reset"));
+
+    const accC = store.getOrCreateAccount("u_act_c", { name: "C" });
+    const pC = store.createPlayer(accC.uid, { name: "在线玩家丙", sex: 1 });
+    pC.level = 20;
+    ensureCore(pC, config);
+    store.savePlayer(pC);
+    const sC = makeSession(protocol, accC, pC);
+    const sObserver = makeSession(protocol, accA, playerA);
+    hub.attach(sC.session);
+    hub.attach(sObserver.session);
+
+    sObserver.sent.length = 0;
+    const claimC = (await sC.call(dispatchH, 23437, { a2c3tivity_id: 10000070, i2d: 1 })).decoded;
+    assert.equal(claimC.c2o3de, 1);
+    const stockPush = sObserver.sent.find((m) => m.id === 23436);
+    assert.ok(stockPush, "online observer should receive live 23436 stock push");
+    assert.equal(stockPush.decoded.l2i3st.find((x) => x.g2i3ft_id === 1).n2o3w_num, 2);
+
+    sObserver.sent.length = 0;
+    await scheduler.runTick(Date.now() + 2 * 86400 * 1000);
+    assert.ok(sObserver.sent.some((m) => m.id === 23401), "daily reset should push 23401");
+    assert.ok(sObserver.sent.some((m) => m.id === 23462), "daily reset should push 23462");
   });
 });

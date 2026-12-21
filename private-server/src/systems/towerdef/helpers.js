@@ -697,7 +697,7 @@ export function recordTdRank(store, player, td, ms = Date.now()) {
     stage_id: bestStage,
     guild_id: brief.guildId,
     guild_name: brief.guildName,
-    officer: 0,
+    officer: Math.max(1, toNum(player?.state?.economy?.officer?.level, 1)),
     updatedAt: Math.floor(Number(ms) / 1000),
   };
 

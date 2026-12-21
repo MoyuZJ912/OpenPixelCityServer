@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 import { loadProtocol, encodeFields, decodeFields } from "../../src/codec/index.js";
 import { createStore } from "../../src/storage/index.js";
 import { createDispatcher } from "../../src/systems/dispatch.js";
+import { createSessionHub } from "../../src/ws/hub.js";
+import { createScheduler } from "../../src/systems/scheduler.js";
 import { loadConfigs } from "../../src/config/index.js";
 import { ensureCore, addCurrency, addBagItem, bagCount, removeBagByBase, getCurrency } from "../../src/systems/core/state.js";
 import { fillFields, todayKey } from "../../src/systems/ext-helpers.js";
@@ -166,8 +168,8 @@ test("systems/activities/act-core-c: 43 protocol IDs round-trip, state flows, in
       else if (meta.status === "partial") partial++;
       else assert.fail(`unexpected status ${meta.status} for ${id}`);
     }
-    assert.equal(impl, 33);
-    assert.equal(partial, 10);
+    assert.equal(impl, 35);
+    assert.equal(partial, 8);
   });
 
   await t.test("C->S and S->C codec round-trip sweep across all 43 IDs", async () => {
@@ -201,8 +203,18 @@ test("systems/activities/act-core-c: 43 protocol IDs round-trip, state flows, in
 
     const atk1 = await call(s1, 23651, { act_id: 10011250, boss_id: 505160 });
     assert.equal(atk1.code, 1);
-    assert.ok(int64ToNum(atk1.hurt) >= 15000);
-    await call(s2, 23651, { act_id: 10011250, boss_id: 505160 });
+    const p1Hurt = int64ToNum(atk1.hurt);
+    assert.ok(p1Hurt >= 15000);
+    const push23655 = s1.sent.find((m) => m.id === 23655);
+    assert.ok(push23655, "23651 should push schema-valid 23655 replay packet");
+    assert.equal(push23655.decoded.battle_type, 97);
+    assert.equal(push23655.decoded.round_max, 15);
+    assert.ok(push23655.decoded.objects.length === 2 && push23655.decoded.p_stat.length > 0);
+    assert.equal(int64ToNum(push23655.decoded.hurt), p1Hurt);
+    const replayId = String(int64ToNum(push23655.decoded.replay_id));
+    assert.ok(p1.state.miscExt?.battle?.replays?.[replayId], "23651 replay should be persisted");
+    const atk2Lb = await call(s2, 23651, { act_id: 10011250, boss_id: 505160 });
+    const p2Hurt = int64ToNum(atk2Lb.hurt);
 
     const info = await call(s1, 23650, { act_id: 10011250 });
     assert.equal(info.boss_list[0].boss_id, 505160);
@@ -216,9 +228,14 @@ test("systems/activities/act-core-c: 43 protocol IDs round-trip, state flows, in
     assert.equal(claimDup.code, 0);
 
     const rank = await call(s1, 23654, { act_id: 10011250 });
-    assert.equal(rank.pos, 1);
-    assert.equal(rank.rank_list[0].name, p1.name);
-    assert.equal(rank.rank_list[1].name, p2.name);
+    assert.equal(rank.rank_list.length, 2);
+    const expectedFirst = p1Hurt >= p2Hurt ? p1.name : p2.name;
+    const expectedSecond = p1Hurt >= p2Hurt ? p2.name : p1.name;
+    assert.equal(rank.rank_list[0].name, expectedFirst);
+    assert.equal(rank.rank_list[1].name, expectedSecond);
+    assert.equal(rank.pos, p1Hurt >= p2Hurt ? 1 : 2);
+    assert.ok(int64ToNum(rank.rank_list[0].history_score) >= int64ToNum(rank.rank_list[1].history_score));
+    p1.__expectedLbPos = rank.pos;
 
     // Day rollover resets todayAccHurt, wave, and claimedIds while preserving maxHistoryHurt.
     const savedMax = int64ToNum(info.max_history_hurt);
@@ -240,17 +257,21 @@ test("systems/activities/act-core-c: 43 protocol IDs round-trip, state flows, in
     assert.equal(atk1.code, 1);
     const atk2 = await call(s2, 23661, { act_id: 10011260, boss_id: 505160, aid_list: [] });
     assert.equal(atk2.code, 1);
+    const nianHurt1 = int64ToNum(atk1.hurt);
+    const nianHurt2 = int64ToNum(atk2.hurt);
 
     const gold0 = getCurrency(c1, "g2o3ld");
     const claim = await call(s1, 23662, { act_id: 10011260 });
     assert.equal(claim.code, 1);
-    assert.ok(getCurrency(c1, "g2o3ld") >= gold0 + 188 + 288);
+    const expectedMinGold = (nianHurt1 >= 1000 ? 188 : 0) + (nianHurt1 >= 2000 ? 288 : 0);
+    assert.ok(getCurrency(c1, "g2o3ld") >= gold0 + expectedMinGold);
     const claimDup = await call(s1, 23662, { act_id: 10011260 });
     assert.equal(claimDup.code, 0);
 
     const pRank = await call(s1, 23664, { act_id: 10011260 });
-    assert.equal(pRank.pos, 1);
-    assert.ok(int64ToNum(pRank.history_score) >= 6000);
+    assert.equal(pRank.pos, nianHurt1 >= nianHurt2 ? 1 : 2);
+    assert.equal(int64ToNum(pRank.history_score), nianHurt1);
+    assert.ok(int64ToNum(pRank.history_score) > 0);
 
     const gRank = await call(s2, 23665, { act_id: 10011260 });
     assert.equal(gRank.pos, 1);
@@ -598,7 +619,7 @@ test("systems/activities/act-core-c: 43 protocol IDs round-trip, state flows, in
     const s1b = makeSession(protocol, acc1b, p1b);
 
     const lbRank = await call(s1b, 23654, { act_id: 10011250 });
-    assert.equal(lbRank.pos, 1);
+    assert.equal(lbRank.pos, p1.__expectedLbPos);
     assert.ok(int64ToNum(lbRank.history_score) > 0);
 
     const nyRank = await call(s1b, 23664, { act_id: 10011260 });
@@ -612,5 +633,20 @@ test("systems/activities/act-core-c: 43 protocol IDs round-trip, state flows, in
 
     const seven = await call(s1b, 32330, { activity_id: 10011390 });
     assert.deepEqual(seven.ids.map((x) => x.id), [1]);
+  });
+
+  await t.test("scheduler daily/weekly reset pushes refreshed 23650/23685/23695/32300/32311", async () => {
+    const hub = createSessionHub({ protocol, store, log });
+    const scheduler = createScheduler({ log, ctx: { hub } });
+    const dispatchH = createDispatcher({ protocol, store, config, hub, scheduler, log });
+    await actCoreC.register(dispatchH, { store, config, protocol, hub, scheduler, log });
+    assert.ok(scheduler.listJobs().includes("act-core-c:daily-reset"));
+    hub.attach(s1);
+    s1.sent.length = 0;
+    await scheduler.runTick(Date.now() + 10 * 86400 * 1000);
+    const pushedIds = new Set(s1.sent.map((m) => m.id));
+    for (const id of [23650, 23685, 23695, 32300, 32311]) {
+      assert.ok(pushedIds.has(id), `expected scheduler push ${id}, got ${[...pushedIds]}`);
+    }
   });
 });

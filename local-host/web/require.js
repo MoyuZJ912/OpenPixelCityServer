@@ -35,7 +35,12 @@
     try { return new URLSearchParams(W.location.search).get('splash') !== '1'; } catch (e) { return true; }
   }
   function firstScreenStub() {
-    return { __esModule: true, default: { start() { log('first-screen stub: splash skipped'); } }, start() { log('first-screen stub: splash skipped'); } };
+    return {
+      __esModule: true,
+      default: { start() { log('first-screen stub: splash skipped'); }, end() {} },
+      start() { log('first-screen stub: splash skipped'); },
+      end() {},
+    };
   }
   function mockSdkModule() {
     const sdk = (W.__SQHostShim && W.__SQHostShim.SQSDK) || W.SQSDK || {};

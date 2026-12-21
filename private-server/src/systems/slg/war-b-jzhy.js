@@ -526,7 +526,7 @@ export function buildJzhyHandlers({ protocol }) {
             level: brief.level,
             fc: brief.fc + swordFc,
             serverId: 1,
-            officer: 0,
+            officer: Math.max(1, toNum(ctx.player?.state?.economy?.officer?.level, 1)),
             shows: getShows(ctx.player),
             val: Math.max(prevVal, hurt),
           };
@@ -539,7 +539,7 @@ export function buildJzhyHandlers({ protocol }) {
               fc: brief.fc + swordFc,
               val: st.bossMaxHurt,
               serverId: 1,
-              officer: 0,
+              officer: Math.max(1, toNum(ctx.player?.state?.economy?.officer?.level, 1)),
               shows: getShows(ctx.player),
               heroes: [],
               recordId,

@@ -6,7 +6,7 @@
 import { registerHandlers } from "../ext-helpers.js";
 import { createJxjzHandlers } from "./land-jxjz.js";
 import { createHilltopHandlers } from "./land-hilltop.js";
-import { createGranaryHandlers } from "./land-granary.js";
+import { createGranaryHandlers, runLandSchedulerTick } from "./land-granary.js";
 import { createHolylandHandlers } from "./land-holyland.js";
 
 const DEFAULT_PATH = "systems/slg/land.js";
@@ -21,6 +21,12 @@ export default {
       ...createHolylandHandlers(protocol),
     ];
     const registered = registerHandlers(dispatch, protocol, defs, DEFAULT_PATH);
+    if (deps?.scheduler && typeof deps.scheduler.registerJob === "function") {
+      deps.scheduler.registerJob("slg-land-tick", {
+        intervalMs: 30000,
+        run: (tickCtx) => runLandSchedulerTick({ ...tickCtx, protocol }),
+      });
+    }
     return { registered };
   },
 };

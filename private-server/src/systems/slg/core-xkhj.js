@@ -22,11 +22,13 @@ import {
 } from "../core/state.js";
 import {
   DEFAULT_PATH,
+  SEASON_SEC,
   hasOwn,
   isPlayerAlive,
   parseGoodsFlex,
   toBaseNumList,
   getDsCfg,
+  validXkhjCycle,
   dsConst,
   dsConstRaw,
   buildShowStr,
@@ -363,14 +365,20 @@ export function buildXkhjHandlers(protocol) {
               count: clampInt(cnt, 0, 32767),
             })),
           }));
-        const diffDay = Math.max(1, Math.floor((now - toNum(db.xkhjPeriod.startTime, now)) / 86400) + 1);
+        const periodId = Math.max(1, Math.trunc(toNum(db.xkhjPeriod?.periodId, 1)));
+        const cycle = validXkhjCycle(ctx.config, db.xkhjPeriod?.cycle);
+        const rawStart = Math.trunc(toNum(db.xkhjPeriod?.startTime, 0));
+        const startTime = rawStart > 0 ? rawStart : now;
+        const rawEnd = Math.trunc(toNum(db.xkhjPeriod?.endTime, 0));
+        const endTime = rawEnd > startTime ? rawEnd : startTime + SEASON_SEC;
+        const diffDay = Math.max(1, Math.floor((now - startTime) / 86400) + 1);
         return fillReply(protocol, 18401, {
-          period_id: db.xkhjPeriod.periodId,
-          cycle: db.xkhjPeriod.cycle,
+          period_id: periodId,
+          cycle,
           status: 1,
-          ad_time: db.xkhjPeriod.startTime,
-          start_time: db.xkhjPeriod.startTime,
-          end_time: db.xkhjPeriod.endTime,
+          ad_time: startTime,
+          start_time: startTime,
+          end_time: endTime,
           layer: state.layer,
           layer_list: layerList,
           diff_day: diffDay,
@@ -994,11 +1002,11 @@ export function buildXkhjHandlers(protocol) {
       },
     },
 
-    // 18423: 任务状态刷新提醒应答
+    // 18423: 任务状态刷新提醒应答（已接入 slg-core-tick 每日重置 hub 全服广播与实时任务完成推送）
     {
       id: 18423,
-      status: "partial",
-      note: "本地状态变更会推送本会话并支持主动同步 18421，但无定时调度器与跨客户端广播",
+      status: "implemented",
+      note: "已接入 slg-core-tick 每日重置 hub 广播、任务达成实时推送与 18421 主动同步",
       fn: async (ctx) => {
         const { acc, db } = loadWorldDb(ctx);
         const { state, changed } = ensureXkhjState(ctx, db);

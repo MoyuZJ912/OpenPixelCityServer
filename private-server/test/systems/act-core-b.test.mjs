@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 import { loadProtocol, encodeFields, decodeFields } from "../../src/codec/index.js";
 import { createStore } from "../../src/storage/index.js";
 import { createDispatcher } from "../../src/systems/dispatch.js";
+import { createSessionHub } from "../../src/ws/hub.js";
+import { createScheduler } from "../../src/systems/scheduler.js";
 import { loadConfigs } from "../../src/config/index.js";
 import { ensureCore, addCurrency, addBagItem, bagCount, getCurrency } from "../../src/systems/core/state.js";
 import actCoreB from "../../src/systems/activities/act-core-b.js";
@@ -228,8 +230,10 @@ test("systems/activities/act-core-b: 63 protocol IDs round-trip, stateful mutati
     assert.equal(atkCapped.code, 1);
     const hurtN = Number(atkNormal.hurt.split("~")[1]);
     const hurtC = Number(atkCapped.hurt.split("~")[1]);
-    // 5-aid cap means hurt cannot scale past ~1.5x of 0-aid base hurt.
+    // 5-aid cap means hurt scales modestly over 0-aid base hurt (never linear in 50 aids).
+    assert.ok(hurtC > hurtN, `expected 5-aid hurt > 0-aid hurt: normal=${hurtN}, capped=${hurtC}`);
     assert.ok(hurtC < hurtN * 2, `aid_list bonus not capped: normal=${hurtN}, capped=${hurtC}`);
+    assert.ok(Object.keys(p1.state.miscExt?.battle?.replays || {}).length >= 2, "23539 should save simulateBattle replays");
 
     const info = await call(s1, 23538, { act_id: 10011060 });
     assert.ok(info.wave >= 2, `expected config wave >= 2, got ${info.wave}`);
@@ -623,5 +627,20 @@ test("systems/activities/act-core-b: 63 protocol IDs round-trip, stateful mutati
     await dispatch2.handle(sReload, 23642, { activity_id: 10011240 });
     assert.equal(sReload.sent[0].decoded.progress, 4);
     assert.ok(!logs.some((m) => m.includes("handler error")), logs.join("\n"));
+  });
+
+  await t.test("scheduler daily-reset pushes refreshed 23538/23575/23579/23583 to online players", async () => {
+    const hub = createSessionHub({ protocol, store, log });
+    const scheduler = createScheduler({ log, ctx: { hub } });
+    const dispatchH = createDispatcher({ protocol, store, config, hub, scheduler, log });
+    await actCoreB.register(dispatchH, { store, config, protocol, hub, scheduler, log });
+    assert.ok(scheduler.listJobs().includes("act-core-b:daily-reset"));
+    hub.attach(s1);
+    s1.sent.length = 0;
+    await scheduler.runTick(Date.now() + 2 * 86400 * 1000);
+    const pushedIds = new Set(s1.sent.map((m) => m.id));
+    for (const id of [23538, 23575, 23579, 23583]) {
+      assert.ok(pushedIds.has(id), `expected daily-reset push ${id}, got ${[...pushedIds]}`);
+    }
   });
 });

@@ -19,6 +19,7 @@ import {
   parseGoodsStr,
   safePlayerBrief,
 } from "../ext-helpers.js";
+import { simulateBattle } from "../battle/engine.js";
 
 export const GW_SYS_UID = "__xk_guildwar_system__";
 export const GW_DB_FIELD = "guildwarDb";
@@ -81,6 +82,19 @@ export function getRaceDanCfg(config, step) {
   };
 }
 
+export function resolveValidDanStep(config, rawStep) {
+  const map = getRaceDanMap(config);
+  const s = clampInt(rawStep, 1, 15);
+  if (map && typeof map === "object") {
+    const keys = Object.keys(map).map((k) => toNum(k, 0)).filter((k) => k >= 1 && k <= 15).sort((a, b) => a - b);
+    if (keys.length > 0) {
+      if (map[String(s)] || map[s]) return s;
+      return keys[0];
+    }
+  }
+  return s;
+}
+
 export function stepForStar(config, star) {
   const s = Math.max(0, toNum(star, 0));
   const map = getRaceDanMap(config);
@@ -90,10 +104,10 @@ export function stepForStar(config, star) {
     const st = toNum(r.s2t3ep, 1);
     const min = toNum(r.m2i3n_star, 0);
     const max = toNum(r.m2a3x_star, 9999999);
-    if (s >= min && s <= max) return st;
+    if (s >= min && s <= max) return resolveValidDanStep(config, st);
     if (s >= min) matched = st;
   }
-  return clampInt(matched, 1, 15);
+  return resolveValidDanStep(config, matched);
 }
 
 export function getArenaCfg(config) {
@@ -335,18 +349,40 @@ export function playerPowerOf(player, config) {
 
 // ---------- 时间窗口 ----------
 
+export function toEngineHeroes(heroes) {
+  if (!Array.isArray(heroes)) return [];
+  return heroes
+    .filter((h) => h && typeof h === "object")
+    .slice(0, 6)
+    .map((h, i) => ({
+      i2d: toNum(h.i2d ?? h.id, i + 1) || i + 1,
+      b2a3se_id: toNum(h.b2a3se_id ?? h.baseId, DEFAULT_HERO_IDS[i % DEFAULT_HERO_IDS.length]),
+      s2t3age: clampInt(h.s2t3age ?? h.stage, 0, 32767),
+      l2e3vel: clampInt(h.l2e3vel ?? h.l2e3v ?? h.level, 1, 32767),
+      s2t3ar: clampInt(h.s2t3ar ?? h.star, 1, 127),
+      c2o3lor: clampInt(h.c2o3lor ?? h.color, 1, 127),
+      r2e3alm: clampInt(h.r2e3alm ?? h.realm, 1, 127),
+      p2o3s: clampInt(h.p2o3s ?? h.pos ?? i + 1, 1, 6),
+      f2c: Math.max(100, toNum(h.f2c ?? h.fc, 1000)),
+      f2a3shion_id: toNum(h.f2a3shion_id ?? h.fashionId, 0),
+    }));
+}
+
 export function currentSeasonBounds(ctx) {
-  const now = nowMs(ctx);
+  const rawNow = nowMs(ctx);
+  const now = Number.isFinite(rawNow) && rawNow > 0 ? rawNow : Date.now();
   const d = new Date(now + 8 * 3600 * 1000);
   const dow = (d.getUTCDay() + 6) % 7; // 0 = 周一
   d.setUTCHours(0, 0, 0, 0);
   d.setUTCDate(d.getUTCDate() - dow);
+  const runDay = Math.max(1, Math.min(7, getBossConst(ctx?.config, "run_day", 5)));
   const startSec = Math.floor((d.getTime() - 8 * 3600 * 1000) / 1000);
-  const endSec = startSec + 5 * DAY_SEC;
+  const endSec = startSec + runDay * DAY_SEC;
   const nextStartSec = startSec + 7 * DAY_SEC;
   const seasonOverSec = startSec + 14 * DAY_SEC;
   const dayInWeek = dow + 1;
-  const turn = Math.min(5, Math.max(1, dayInWeek));
+  const turn = Math.min(runDay, Math.max(1, dayInWeek));
+  const rawSec = nowSec(ctx);
   return {
     week: weekKey(now),
     day: todayKey(now),
@@ -357,7 +393,7 @@ export function currentSeasonBounds(ctx) {
     endSec,
     nextStartSec,
     seasonOverSec,
-    sec: nowSec(ctx),
+    sec: Number.isFinite(rawSec) && rawSec > 0 ? rawSec : Math.floor(now / 1000),
   };
 }
 
@@ -836,12 +872,28 @@ export function simulateArenaRelay(ctx, db, guildA, guildB) {
     const bMem = rosterB[bi];
     const aPow = Math.max(1000, toNum(aMem.f2c, 1000)) * (1 - aStreak * 0.08);
     const bPow = Math.max(1000, toNum(bMem.f2c, 1000)) * (1 - bStreak * 0.08);
-    const aWins = aPow >= bPow;
     const atkSnap = snapshotArenaFighter(aMem);
     const defSnap = snapshotArenaFighter(bMem);
+    const recordId = allocReplayId(db);
+    const sim = simulateBattle({
+      player: { id: atkSnap.id, name: atkSnap.name, level: atkSnap.lev, sex: 1 },
+      config: ctx.config,
+      atkHeroes: toEngineHeroes(atkSnap.heroes),
+      atkFc: Math.max(1000, Math.round(aPow)),
+      defHeroes: toEngineHeroes(defSnap.heroes),
+      enemyId: defSnap.id,
+      enemyName: defSnap.name,
+      enemyFc: Math.max(1000, Math.round(bPow)),
+      isBoss: false,
+      maxRounds: 15,
+      seed: recordId * 31 + loop * 17 + atkSnap.id + defSnap.id,
+      playId: recordId,
+      saveReplay: false,
+    });
+    const aWins = sim.win;
     records.push({
       loop,
-      recordId: allocReplayId(db),
+      recordId,
       winId: aWins ? atkSnap.id : defSnap.id,
       atk: atkSnap,
       def: defSnap,

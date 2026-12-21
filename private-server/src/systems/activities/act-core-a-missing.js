@@ -25,6 +25,7 @@ import {
   registerHandlers,
 } from "../ext-helpers.js";
 import { ensureCore } from "../core/state.js";
+import { simulateBattle } from "../battle/engine.js";
 
 const MISSING_PATH = "systems/activities/act-core-a-missing.js";
 const GLOBAL_UID = "__xk_activities_system__";
@@ -484,7 +485,7 @@ export function registerMissing(dispatch, deps, helpers = {}) {
     {
       id: 23496,
       status: "partial",
-      note: "英雄试炼剧情活动挑战（扣减每日次数、更新最佳成绩与全服榜并发放奖励；当前客户端无引用）",
+      note: "英雄试炼剧情活动挑战（接入 simulateBattle 模拟战斗与回放持久化、更新最佳成绩与全服榜并发放奖励；当前客户端无引用且无专属配置表）",
       fn: async (ctx) => {
         const actId = actIdFrom(ctx, STORY_EVENT_ACT_ID);
         const b = ensureStoryEventBucket(ctx, actId);
@@ -497,7 +498,35 @@ export function registerMissing(dispatch, deps, helpers = {}) {
           });
         }
         const brief = safePlayerBrief(ctx.player);
-        const gainedVal = Math.max(100, brief.fc + (asInt(b.times, 0) + 1) * 50);
+        const heroBid = pickHeroBid(ctx.config);
+        const baseFc = Math.max(1000, brief.fc);
+        const sim = simulateBattle({
+          player: ctx.player,
+          config: ctx.config,
+          atkFc: baseFc,
+          defHeroes: [{
+            i2d: 9001,
+            b2a3se_id: heroBid,
+            n2a3me: "剧情试炼守卫",
+            l2e3vel: Math.max(1, brief.level),
+            s2t3ar: 8,
+            s2t3age: 3,
+            f2c: Math.max(1000, Math.round(baseFc * 0.6)),
+            a2t3tr_list: [
+              { k2e3y: 2, v2a3lue: Math.max(25000, baseFc * 3) },
+              { k2e3y: 3, v2a3lue: Math.max(10, Math.round(baseFc * 0.01)) },
+              { k2e3y: 4, v2a3lue: Math.max(5, Math.round(baseFc * 0.008)) },
+              { k2e3y: 5, v2a3lue: 10 },
+            ],
+          }],
+          monId: heroBid,
+          enemyName: "剧情试炼守卫",
+          isBoss: true,
+          maxRounds: 15,
+          seed: brief.id * 100003 + actId + asInt(b.times, 0) + 1,
+          saveReplay: true,
+        });
+        const gainedVal = Math.max(100, sim.totalDamageDealt);
         b.pre = asInt(b.val, 0);
         b.val = Math.max(asInt(b.val, 0), gainedVal);
         b.times = asInt(b.times, 0) + 1;

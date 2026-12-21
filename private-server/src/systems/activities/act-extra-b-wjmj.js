@@ -1,5 +1,5 @@
 // Activities Extra Batch B — xkwjmjctrl.ts（无尽秘境，16 协议）
-// 注意：32409 怪物战斗为简化战力结算 + 32410 推送（无逐回合战报模拟），标记 partial。
+// 32409 怪物战斗走 simulateBattle() 真实多回合战斗模拟 + 32410 回包（含 replay_id/objects/p_stat）与发奖推进层数。
 import {
   toNum,
   clampInt,
@@ -15,6 +15,7 @@ import {
   spendItems,
   safePlayerBrief,
 } from "../ext-helpers.js";
+import { simulateBattle } from "../battle/engine.js";
 
 const PATH = "systems/activities/act-extra-b.js";
 const COIN_BASE_ID = 20300361;
@@ -88,39 +89,6 @@ function getHeroList(player) {
   if (Array.isArray(raw)) return raw;
   if (raw && Array.isArray(raw.list)) return raw.list;
   return [];
-}
-
-function buildWjmjHeroViews(player, fc) {
-  const heroes = getHeroList(player).slice(0, 6);
-  const perHp = Math.max(1000, Math.round(Math.max(1000, fc) / Math.max(1, heroes.length)));
-  return heroes.map((h, i) => ({
-    i2d: toNum(h?.i2d ?? h?.id, i + 1),
-    b2a3seid: toNum(h?.b2a3se_id ?? h?.base_id, 0),
-    n2a3me: String(h?.n2a3me ?? ""),
-    s2t3age: toNum(h?.s2t3age, 0),
-    l2e3v: toNum(h?.l2e3vel ?? h?.lev, 1),
-    s2t3ar: toNum(h?.s2t3ar ?? h?.star, 1),
-    s2t3and: i + 1,
-    a2n3ger: 0,
-    h2p: perHp,
-    m2a3php: perHp,
-    j2o3b: toNum(h?.c2a3reer, 1),
-    s2k3inid: toNum(h?.f2a3shion_id, 0),
-    b2u3ff_list: [],
-    b2o3ss: 0,
-    m2t3ype: 1,
-    s2h3ow_type: 0,
-    e2x3tra_attr: [],
-    l2o3ver_units: [],
-  })).filter((h) => h.b2a3seid > 0);
-}
-
-function getShowStrs(player) {
-  const shows = player?.state?.core?.profile?.shows;
-  if (!Array.isArray(shows)) return [];
-  return shows
-    .map((s) => ({ key: clampInt(s?.k2e3y ?? s?.key, 0, 65535), val: String(s?.v2a3l ?? s?.val ?? "") }))
-    .filter((s) => s.key > 0);
 }
 
 function pickShopBuffs(cfg, seed) {
@@ -475,9 +443,9 @@ export function buildWjmjHandlers(protocol) {
     },
     {
       id: 32409,
-      status: "partial",
+      status: "implemented",
       path: PATH,
-      note: "执行当前层事件/战斗（简化战力结算+32410推送+真实发奖推进层数）",
+      note: "执行当前层事件/战斗（simulateBattle多回合战报+32410推送+真实发奖推进层数）",
       fn: (ctx) => {
         const cfg = readWjmjCfg(ctx.config);
         const st = getWjmjState(ctx, cfg);
@@ -499,10 +467,23 @@ export function buildWjmjHandlers(protocol) {
 
         if (evt.type === 1 || evt.type === 2 || evt.type === 3) {
           const mon = evt.mon_events[0];
-          const buffBonus = 1 + st.buffs.length * 0.1;
-          const myFc = Math.max(100, Math.round(brief.fc * buffBonus));
+          const atkBonusPct = st.buffs.length * 10;
           const monFc = mon ? Math.max(100, toNum(mon.fc, 500)) : 500;
-          const win = myFc >= Math.floor(monFc * 0.6);
+          st.replay_seq = (toNum(st.replay_seq, 0) + 1) % 1000;
+          const playId = 100000 + ((nowSec(ctx) % 4000000) * 1000) + st.replay_seq;
+          const sim = simulateBattle({
+            player: ctx.player,
+            config: ctx.config,
+            atkFc: Math.max(100, toNum(brief.fc, 100)),
+            enemyFc: monFc,
+            enemyId: evt.id,
+            enemyName: mon?.name || "秘境守卫",
+            atkBonusPct,
+            playId,
+            battleType: 2,
+            maxRounds: 20,
+          });
+          const win = sim.win;
           let gainedCoin = 0;
           const awardOut = [];
 
@@ -557,7 +538,8 @@ export function buildWjmjHandlers(protocol) {
             st.de_buff_num = clampInt(toNum(st.de_buff_num, 0) + 1, 0, 10);
             if (mon) {
               mon.fail = toNum(mon.fail, 0) + 1;
-              mon.hp = Math.max(1, Math.floor(mon.max_hp * 0.5));
+              const dmg = Math.max(1, toNum(sim.totalDamageDealt, Math.floor(mon.max_hp * 0.25)));
+              mon.hp = Math.max(1, Math.min(mon.hp, mon.max_hp) - Math.min(Math.max(0, Math.min(mon.hp, mon.max_hp) - 1), dmg));
             }
             if (st.b_times === 0) {
               st.now_stage = 0;
@@ -567,35 +549,16 @@ export function buildWjmjHandlers(protocol) {
           }
 
           savePlayer(ctx);
-          const myHeroes = buildWjmjHeroViews(ctx.player, myFc);
-          const pStat = myHeroes.map((h) => ({
-            i2d: h.i2d,
-            g2r3oup: 1,
-            t2y3pe: 1,
-            b2a3se_id: h.b2a3seid,
-            n2a3me: h.n2a3me,
-            s2t3age: h.s2t3age,
-            l2e3v: h.l2e3v,
-            s2t3ar: h.s2t3ar,
-            i2s3_die: win ? 0 : 1,
-            s2t3at: [{ k: 1, v: Math.round(monFc / Math.max(1, myHeroes.length)) }],
-            r2e3alm: 0,
-            j2x3_list: [],
-            g2e3ar_list: [],
-          }));
           const pushProto = protocol || ctx.proto;
           const push32410 = fillReply(pushProto, 32410, {
             coin: gainedCoin,
-            replay_id: nowSec(ctx) * 100 + evt.id,
+            replay_id: sim.playId,
             battle_type: 2,
-            result: win ? 1 : 0,
-            round_end: 1,
-            round_max: 20,
-            objects: [
-              { i2d: brief.id, g2r3oup: 1, s2e3rver_id: Math.max(1, toNum(ctx.player?.state?.core?.serverId, 1)), n2a3me: brief.name, s2e3x: brief.sex, h2e3ros: myHeroes, s2h3ow: getShowStrs(ctx.player).map((s) => ({ k2e3y: s.key, v2a3l: s.val })), r2e3lation: 0 },
-              { i2d: evt.id, g2r3oup: 2, s2e3rver_id: 1, n2a3me: mon?.name || "秘境守卫", s2e3x: 1, h2e3ros: [], s2h3ow: [], r2e3lation: 0 },
-            ],
-            p_stat: pStat,
+            result: sim.resultCode,
+            round_end: sim.roundEnd,
+            round_max: sim.roundMax,
+            objects: sim.o2b3jects,
+            p_stat: sim.p2_3stat,
             is_skip: 0,
             left_num: st.b_times,
             layer: st.layer,
@@ -796,4 +759,40 @@ export function buildWjmjHandlers(protocol) {
       },
     },
   ];
+}
+
+export function registerWjmjJobs(scheduler, deps = {}) {
+  if (!scheduler || typeof scheduler.registerJob !== "function") return;
+  scheduler.registerJob("act-extra-b:wjmj-reset", {
+    onDay: (tickCtx) => {
+      const store = tickCtx.store || deps.store;
+      const hub = tickCtx.hub || deps.hub;
+      if (!store || !hub || typeof hub.forEachOnline !== "function") return;
+      hub.forEachOnline((session) => {
+        const st = session.player?.state?.activities?.extraB?.wjmj;
+        if (!st || st.day === tickCtx.dayKey) return;
+        st.day = tickCtx.dayKey;
+        st.buy_times = 0;
+        store.savePlayer(session.player);
+      });
+    },
+    onWeek: (tickCtx) => {
+      const store = tickCtx.store || deps.store;
+      const config = tickCtx.config || deps.config;
+      const hub = tickCtx.hub || deps.hub;
+      if (!store || !hub || typeof hub.forEachOnline !== "function") return;
+      const cfg = readWjmjCfg(config);
+      const sec = tickCtx.nowSec || Math.floor(Date.now() / 1000);
+      hub.forEachOnline((session) => {
+        const st = session.player?.state?.activities?.extraB?.wjmj;
+        if (!st) return;
+        st.periodStart = sec;
+        st.periodEnd = sec + PERIOD_SEC;
+        if (st.stage > cfg.initStageId && st.last_max_stage < st.stage - 1) {
+          st.last_max_stage = st.stage - 1;
+        }
+        store.savePlayer(session.player);
+      });
+    },
+  });
 }

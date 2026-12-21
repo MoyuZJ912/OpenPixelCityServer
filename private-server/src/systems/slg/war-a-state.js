@@ -40,18 +40,18 @@ const NPC_ROSTER = [
   { id: 950002, name: "赤焰骑士", level: 65, fc: 168000, realm: 2, officer: 2, srvId: 1 },
   { id: 950003, name: "霜羽行者", level: 62, fc: 152000, realm: 3, officer: 3, srvId: 2 },
   { id: 950004, name: "苍穹圣盾", level: 60, fc: 139000, realm: 4, officer: 4, srvId: 2 },
-  { id: 950005, name: "永夜剑影", level: 58, fc: 126000, realm: 1, officer: 0, srvId: 3 },
-  { id: 950006, name: "晨曦法师", level: 56, fc: 114000, realm: 2, officer: 0, srvId: 3 },
-  { id: 950007, name: "绯月猎手", level: 54, fc: 102000, realm: 3, officer: 0, srvId: 4 },
-  { id: 950008, name: "岚风领主", level: 52, fc: 91000, realm: 4, officer: 0, srvId: 4 },
-  { id: 950009, name: "曜石先锋", level: 50, fc: 82000, realm: 1, officer: 0, srvId: 5 },
-  { id: 950010, name: "碧海游侠", level: 48, fc: 74000, realm: 2, officer: 0, srvId: 5 },
-  { id: 950011, name: "雷霆战锤", level: 46, fc: 67000, realm: 3, officer: 0, srvId: 6 },
-  { id: 950012, name: "青羽祭司", level: 44, fc: 60000, realm: 4, officer: 0, srvId: 6 },
-  { id: 950013, name: "银翼枪兵", level: 42, fc: 54000, realm: 1, officer: 0, srvId: 7 },
-  { id: 950014, name: "暮光刺客", level: 40, fc: 48000, realm: 2, officer: 0, srvId: 7 },
-  { id: 950015, name: "熔岩铁卫", level: 38, fc: 42000, realm: 3, officer: 0, srvId: 8 },
-  { id: 950016, name: "微风吟游", level: 36, fc: 36000, realm: 4, officer: 0, srvId: 8 },
+  { id: 950005, name: "永夜剑影", level: 58, fc: 126000, realm: 1, officer: 1, srvId: 3 },
+  { id: 950006, name: "晨曦法师", level: 56, fc: 114000, realm: 2, officer: 1, srvId: 3 },
+  { id: 950007, name: "绯月猎手", level: 54, fc: 102000, realm: 3, officer: 1, srvId: 4 },
+  { id: 950008, name: "岚风领主", level: 52, fc: 91000, realm: 4, officer: 1, srvId: 4 },
+  { id: 950009, name: "曜石先锋", level: 50, fc: 82000, realm: 1, officer: 1, srvId: 5 },
+  { id: 950010, name: "碧海游侠", level: 48, fc: 74000, realm: 2, officer: 1, srvId: 5 },
+  { id: 950011, name: "雷霆战锤", level: 46, fc: 67000, realm: 3, officer: 1, srvId: 6 },
+  { id: 950012, name: "青羽祭司", level: 44, fc: 60000, realm: 4, officer: 1, srvId: 6 },
+  { id: 950013, name: "银翼枪兵", level: 42, fc: 54000, realm: 1, officer: 1, srvId: 7 },
+  { id: 950014, name: "暮光刺客", level: 40, fc: 48000, realm: 2, officer: 1, srvId: 7 },
+  { id: 950015, name: "熔岩铁卫", level: 38, fc: 42000, realm: 3, officer: 1, srvId: 8 },
+  { id: 950016, name: "微风吟游", level: 36, fc: 36000, realm: 4, officer: 1, srvId: 8 },
 ];
 
 // ---------- Safe ID / player lookup helpers ----------
@@ -865,7 +865,7 @@ export function pruneFworldReplays(fwDb) {
   }
 }
 
-export function buildFworldBattlePack(player, enemy, config, campType, result, store = null) {
+export function buildFworldBattlePack(player, enemy, config, campType, result, store = null, simResult = null) {
   const selfBrief = getPlayerBriefEx(player, config);
   const selfHeroes = buildPlayerHeroes(player, config, false);
   const enemyHeroes = resolveEntityHeroes(enemy, player, store, config, false, toNum(enemy.id, 1));
@@ -875,7 +875,7 @@ export function buildFworldBattlePack(player, enemy, config, campType, result, s
   const unitList = [
     {
       g2r3oup: 1,
-      f2c: toInt64Str(selfBrief.fc),
+      f2c: toInt64Str(simResult?.atkFc || selfBrief.fc),
       h2e3ro_list: selfHeroes.map((h) => ({
         b2a3se_id: h.b2a3se_id,
         l2e3vel: h.l2e3v,
@@ -891,7 +891,7 @@ export function buildFworldBattlePack(player, enemy, config, campType, result, s
     },
     {
       g2r3oup: 2,
-      f2c: toInt64Str(toNum(enemy.fc, 50000)),
+      f2c: toInt64Str(simResult?.defFc || toNum(enemy.fc, 50000)),
       h2e3ro_list: enemyHeroes.map((h) => ({
         b2a3se_id: h.b2a3se_id,
         l2e3vel: h.l2e3v,
@@ -906,6 +906,25 @@ export function buildFworldBattlePack(player, enemy, config, campType, result, s
       l2o3vers: buildDefaultLovers(2, 8),
     },
   ];
+
+  // 优先使用战斗模拟引擎（simulateBattle）输出的真实回合、血量与伤害统计
+  if (simResult && Array.isArray(simResult.o2b3jects) && simResult.o2b3jects.length >= 2) {
+    const objects = simResult.o2b3jects.map((o, idx) => ({
+      ...o,
+      s2h3ow: idx === 0 ? selfBrief.show : (enemy.show || []),
+      r2e3lation: idx === 0 ? 1 : 2,
+    }));
+    const pStat = Array.isArray(simResult.p2_3stat) ? simResult.p2_3stat : [];
+    return {
+      c2a3mpType: campType,
+      r2e3sult: result,
+      u2n3it_list: unitList,
+      o2b3jects: objects,
+      p2_3stat: pStat,
+      r2o3und_end: clampInt(toNum(simResult.roundEnd, result === 1 ? 4 : 6), 1, 30),
+      r2o3und_max: clampInt(toNum(simResult.roundMax, 15), 1, 30),
+    };
+  }
 
   const makeObjHero = (h, group, hpBase) => ({
     i2d: h.i2d,

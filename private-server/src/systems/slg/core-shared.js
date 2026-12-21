@@ -115,6 +115,19 @@ export function getDsCfg(config) {
   return readConfig(config, "demon_scroll_cfg") || {};
 }
 
+export function validXkhjCycle(config, rawCycle) {
+  const ds5 = getDsCfg(config)["5"];
+  const n = Math.trunc(toNum(rawCycle, 0));
+  if (ds5 && typeof ds5 === "object") {
+    const valid = Object.keys(ds5).map((k) => Math.trunc(toNum(k, 0))).filter((k) => k > 0).sort((a, b) => a - b);
+    if (valid.length > 0) {
+      if (valid.includes(n)) return n;
+      return valid[0];
+    }
+  }
+  return n > 0 ? n : 1;
+}
+
 export function slgConst(config, key, fallback = 0) {
   const sheet = getSlgCfg(config)["1"] || {};
   const row = sheet[key];
@@ -324,7 +337,7 @@ export function loadWorldDb(ctx) {
     const start = alignDayStartSec(now);
     db.xkhjPeriod = {
       periodId: 1,
-      cycle: 1,
+      cycle: validXkhjCycle(ctx.config, 1),
       startTime: start,
       endTime: start + SEASON_SEC,
       dayKey: todayKey(now * 1000),
@@ -332,13 +345,32 @@ export function loadWorldDb(ctx) {
     dirty = true;
   } else if (now >= toNum(db.xkhjPeriod.endTime, 0)) {
     const start = alignDayStartSec(now);
-    db.xkhjPeriod.periodId = toNum(db.xkhjPeriod.periodId, 1) + 1;
-    db.xkhjPeriod.cycle = 1;
+    db.xkhjPeriod.periodId = Math.max(1, toNum(db.xkhjPeriod.periodId, 0) + 1);
+    db.xkhjPeriod.cycle = validXkhjCycle(ctx.config, 1);
     db.xkhjPeriod.startTime = start;
     db.xkhjPeriod.endTime = start + SEASON_SEC;
     db.xkhjPeriod.dayKey = todayKey(now * 1000);
     db.xkhjAidList = [];
     dirty = true;
+  } else {
+    const normPid = Math.max(1, Math.trunc(toNum(db.xkhjPeriod.periodId, 1)));
+    const normCycle = validXkhjCycle(ctx.config, db.xkhjPeriod.cycle);
+    const rawStart = Math.trunc(toNum(db.xkhjPeriod.startTime, 0));
+    const normStart = rawStart > 0 ? rawStart : alignDayStartSec(now);
+    const rawEnd = Math.trunc(toNum(db.xkhjPeriod.endTime, 0));
+    const normEnd = rawEnd > normStart ? rawEnd : normStart + SEASON_SEC;
+    if (
+      db.xkhjPeriod.periodId !== normPid
+      || db.xkhjPeriod.cycle !== normCycle
+      || db.xkhjPeriod.startTime !== normStart
+      || db.xkhjPeriod.endTime !== normEnd
+    ) {
+      db.xkhjPeriod.periodId = normPid;
+      db.xkhjPeriod.cycle = normCycle;
+      db.xkhjPeriod.startTime = normStart;
+      db.xkhjPeriod.endTime = normEnd;
+      dirty = true;
+    }
   }
 
   if (!Array.isArray(db.xkhjAidList)) { db.xkhjAidList = []; dirty = true; }
@@ -750,6 +782,46 @@ export function sendPush(ctx, protocol, id, obj) {
   ctx.send(id, obj);
 }
 
+/** 获取指定阵营下的所有已知玩家 ID（供 hub 精准推送）。 */
+export function realmPlayerIds(worldDb, realm) {
+  const out = [];
+  const target = toNum(realm, 0);
+  if (target <= 0 || !worldDb?.playerIndex) return out;
+  for (const p of Object.values(worldDb.playerIndex)) {
+    if (p && toNum(p.realm, 0) === target && toNum(p.playerId, 0) > 0) {
+      out.push(toNum(p.playerId, 0));
+    }
+  }
+  return out;
+}
+
+/**
+ * 向发起会话推送，并通过 ctx.hub 向其他在线客户端实时扇出（自动排除发起者避免重复）。
+ * opts.playerIds: 仅推送给指定玩家列表；opts.guildId: 仅推送给指定公会成员；默认全服在线广播。
+ */
+export function fanoutPush(ctx, protocol, id, obj, opts = {}) {
+  if (!protocol?.s1toc2?.has(id)) return 0;
+  const selfPid = toNum(ctx?.player?.id, 0);
+  let sent = 0;
+  if (!opts.excludeSelf && typeof ctx?.send === "function") {
+    ctx.send(id, obj);
+    sent++;
+  }
+  const hub = ctx?.hub;
+  if (!hub) return sent;
+  const exclOpt = { excludePlayerId: selfPid };
+  if (Array.isArray(opts.playerIds)) {
+    if (opts.playerIds.length > 0 && typeof hub.sendToPlayers === "function") {
+      sent += hub.sendToPlayers(opts.playerIds, id, obj, exclOpt);
+    }
+  } else if (opts.guildId && typeof hub.sendToGuild === "function") {
+    sent += hub.sendToGuild(opts.guildId, id, obj, exclOpt);
+  } else if (typeof hub.broadcast === "function") {
+    sent += hub.broadcast(id, obj, exclOpt);
+  }
+  return sent;
+}
+
 // ---------- 星境幻境状态初始化 ----------
 
 function initXkhjTasks(config, periodId) {
@@ -779,8 +851,8 @@ function initXkhjTasks(config, periodId) {
 export function ensureXkhjState(ctx, worldDb) {
   const now = nowSec(ctx);
   const curDay = todayKey(now * 1000);
-  const periodId = toNum(worldDb.xkhjPeriod?.periodId, 1);
-  const cycle = toNum(worldDb.xkhjPeriod?.cycle, 1);
+  const periodId = Math.max(1, Math.trunc(toNum(worldDb.xkhjPeriod?.periodId, 1)));
+  const cycle = validXkhjCycle(ctx.config, worldDb.xkhjPeriod?.cycle);
   const energyLimit = Math.max(1, dsConst(ctx.config, "energy_limit", 20));
   const recoverSec = Math.max(60, dsConst(ctx.config, "energy_recover_time", 1440));
   const aidLimit = Math.max(1, dsConst(ctx.config, "aid_limit", 5));
@@ -881,6 +953,13 @@ export function ensureXkhjState(ctx, worldDb) {
     x.tasks = initXkhjTasks(ctx.config, periodId);
     x.counters = { energySpent: 0, monKills: 0, dailyLogin: 1, dailyActive: 0, layerUnlocked: 1, meltCount: 0 };
     changed = true;
+  } else if (x.cycle !== cycle) {
+    x.cycle = cycle;
+    changed = true;
+  }
+  if (!x.counters || typeof x.counters !== "object") {
+    x.counters = { energySpent: 0, monKills: 0, dailyLogin: 1, dailyActive: 0, layerUnlocked: 1, meltCount: 0 };
+    changed = true;
   }
   if (x.dayKey !== curDay) {
     x.dayKey = curDay;
@@ -930,10 +1009,6 @@ export function ensureXkhjState(ctx, worldDb) {
   if (!x.boxList || typeof x.boxList !== "object") { x.boxList = {}; changed = true; }
   if (!x.giftPurchases || typeof x.giftPurchases !== "object") { x.giftPurchases = {}; changed = true; }
   if (!x.aidedIds || typeof x.aidedIds !== "object") { x.aidedIds = {}; changed = true; }
-  if (!x.counters || typeof x.counters !== "object") {
-    x.counters = { energySpent: 0, monKills: 0, dailyLogin: 1, dailyActive: 0, layerUnlocked: 1, meltCount: 0 };
-    changed = true;
-  }
   if (!x.tasks || typeof x.tasks !== "object") {
     x.tasks = initXkhjTasks(ctx.config, periodId);
     changed = true;

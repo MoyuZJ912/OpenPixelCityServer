@@ -29,6 +29,7 @@ import {
   simulateBattleWin,
   cycleBounds,
 } from "./land-common.js";
+import { simulateBattle } from "../battle/engine.js";
 
 const MAX_LOGS = 20;
 
@@ -161,7 +162,7 @@ function ensureHilltopState(ctx, db) {
       serverId: SERVER_ID,
       rank: ladder.length + 1,
       isRob: 0,
-      officer: 0,
+      officer: Math.max(1, toNum(ctx.player?.state?.economy?.officer?.level, 1)),
       show: buildShowStr(ctx.player),
     };
     ladder.push(selfEntry);
@@ -343,7 +344,23 @@ export function createHilltopHandlers(protocol) {
         const oldSelfRank = selfEntry ? selfEntry.rank : st.rank;
         const oldEnemyRank = target.rank;
         const replayId = allocReplayId(db);
-        const win = simulateBattleWin(brief.fc, target.fc, `${replayId}:${brief.id}:${target.id}`);
+        const defPlayer = (!target.isRob && typeof ctx.store?.getPlayer === "function")
+          ? ctx.store.getPlayer(target.id)
+          : null;
+        const sim = simulateBattle({
+          player: ctx.player,
+          config: ctx.config,
+          defPlayer: defPlayer && defPlayer.state?.core?.heroes?.list?.length ? defPlayer : undefined,
+          atkFc: Math.max(1000, brief.fc),
+          enemyFc: Math.max(1000, target.fc),
+          enemyName: target.name,
+          enemyId: target.id,
+          battleType: 31803,
+          maxRounds: 20,
+          playId: replayId,
+          seed: (replayId * 37 + brief.id) >>> 0,
+        });
+        const win = sim ? sim.win : simulateBattleWin(brief.fc, target.fc, `${replayId}:${brief.id}:${target.id}`);
 
         st.challengeTimes += 1;
         if (win && selfEntry && target.rank < selfEntry.rank) {
@@ -404,31 +421,33 @@ export function createHilltopHandlers(protocol) {
             e2n3emy_show: target.show || [],
             g2a3in: finalReward.map((r) => ({ i2t3em: r.id, n2u3m: r.num })),
             b2a3ttle_type: 0,
-            r2o3und_end: 3,
-            r2o3und_max: 20,
-            o2b3jects: [
-              {
-                i2d: toInt64Str(brief.id),
-                g2r3oup: 1,
-                s2e3rver_id: SERVER_ID,
-                n2a3me: brief.name,
-                s2e3x: brief.sex,
-                h2e3ros: [],
-                s2h3ow: buildShowStr(ctx.player),
-                r2e3lation: 0,
-              },
-              {
-                i2d: toInt64Str(target.id),
-                g2r3oup: 2,
-                s2e3rver_id: target.serverId || SERVER_ID,
-                n2a3me: target.name,
-                s2e3x: 1,
-                h2e3ros: [],
-                s2h3ow: target.show || [],
-                r2e3lation: 0,
-              },
-            ],
-            p2_3stat: [],
+            r2o3und_end: clampInt(toNum(sim?.roundEnd, 3), 1, 30),
+            r2o3und_max: clampInt(toNum(sim?.roundMax, 20), 1, 30),
+            o2b3jects: Array.isArray(sim?.o2b3jects) && sim.o2b3jects.length >= 2
+              ? sim.o2b3jects.map((o, i) => ({ ...o, s2h3ow: i === 0 ? buildShowStr(ctx.player) : (target.show || []) }))
+              : [
+                  {
+                    i2d: toInt64Str(brief.id),
+                    g2r3oup: 1,
+                    s2e3rver_id: SERVER_ID,
+                    n2a3me: brief.name,
+                    s2e3x: brief.sex,
+                    h2e3ros: [],
+                    s2h3ow: buildShowStr(ctx.player),
+                    r2e3lation: 0,
+                  },
+                  {
+                    i2d: toInt64Str(target.id),
+                    g2r3oup: 2,
+                    s2e3rver_id: target.serverId || SERVER_ID,
+                    n2a3me: target.name,
+                    s2e3x: 1,
+                    h2e3ros: [],
+                    s2h3ow: target.show || [],
+                    r2e3lation: 0,
+                  },
+                ],
+            p2_3stat: Array.isArray(sim?.p2_3stat) ? sim.p2_3stat : [],
             n2e3w_challenge: st.challengeTimes,
             n2u3m: st.ticketNum,
           }));

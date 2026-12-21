@@ -18,6 +18,8 @@ import {
 import { loadConfigs } from "../../src/config/index.js";
 import { createStore } from "../../src/storage/index.js";
 import { createDispatcher } from "../../src/systems/dispatch.js";
+import { createSessionHub } from "../../src/ws/hub.js";
+import { createScheduler } from "../../src/systems/scheduler.js";
 import { ensureCore, addCurrency, getCurrency, addHeroByBase } from "../../src/systems/core/state.js";
 import warB from "../../src/systems/slg/war-b.js";
 import { buildDtlsHandlers } from "../../src/systems/activities/act-extra-b-dtls.js";
@@ -61,8 +63,10 @@ function makeTempDir(t) {
 
 async function openEnv(dataDir, { withDtls = false } = {}) {
   const store = createStore({ dataDir, log: () => {} });
-  const dispatch = createDispatcher({ protocol, store, config: realConfig, log: () => {} });
-  await warB.register(dispatch, { protocol, store, config: realConfig, log: () => {} });
+  const hub = createSessionHub({ protocol, store, log: () => {} });
+  const scheduler = createScheduler({ tickMs: 30000, log: () => {}, ctx: { store, config: realConfig, protocol, hub } });
+  const dispatch = createDispatcher({ protocol, store, config: realConfig, hub, scheduler, log: () => {} });
+  await warB.register(dispatch, { protocol, store, config: realConfig, hub, scheduler, log: () => {} });
   if (withDtls) {
     for (const def of buildDtlsHandlers(protocol)) {
       if (protocol.c1tos2.has(def.id) && !dispatch.handlers.has(def.id)) {
@@ -70,7 +74,7 @@ async function openEnv(dataDir, { withDtls = false } = {}) {
       }
     }
   }
-  return { store, dispatch };
+  return { store, hub, scheduler, dispatch };
 }
 
 function makePlayer(env, uid, name, level = 55, fc = 250000) {
@@ -533,4 +537,40 @@ test("missing protocol 32000 shares state with act-extra-b dtls and persists acr
   assert.equal(rNextDay.data.buy_times, 0);
   assert.equal(rNextDay.data.left_buy_times, 10);
   assert.equal(rNextDay.data.fight_times, 7);
+});
+
+test("kfdan uses simulateBattle for 21708 stats, pushes live 21702/21709 via hub, and registers slg-war-b-tick", async (t) => {
+  const dir = makeTempDir(t);
+  const env = await openEnv(dir);
+  assert.ok(env.scheduler.listJobs().includes("slg-war-b-tick"), "slg-war-b-tick job must be registered");
+
+  const p1 = makePlayer(env, "u_kb_1", "KfdanAtk", 60, 350000);
+  const p2 = makePlayer(env, "u_kb_2", "KfdanDef", 55, 220000);
+  const received2 = [];
+  env.hub.attach({
+    sid: "kb2",
+    account: env.store.getAccount(p2.uid),
+    player: p2,
+    ws: { readyState: 1 },
+    send: (rid, payload) => {
+      const scFields = protocol.s1toc2.get(rid);
+      assert.ok(scFields);
+      const decoded = decodeFields(scFields, parseSCFrame(buildSCFrame(rid, encodeFields(scFields, payload))).codec);
+      received2.push({ id: rid, data: decoded });
+    },
+  });
+
+  assert.equal((await callProto(env, p1, 21701, { r2a3ce: 1 }, BASE_NOW)).data.c2o3de, 1);
+  assert.equal((await callProto(env, p2, 21701, { r2a3ce: 1 }, BASE_NOW)).data.c2o3de, 1);
+  received2.length = 0;
+
+  const battle = await callProto(env, p1, 21705, {}, BASE_NOW);
+  assert.equal(battle.data.c2o3de, 1);
+  const p21708 = battle.pushes.find((p) => p.id === 21708);
+  assert.ok(p21708, "21705 must push 21708");
+  const pack = p21708.data.p2a3ck_list[0];
+  assert.ok(pack.r2o3und_end >= 1, "21708 pack must have simulated round_end");
+  assert.ok(pack.p2_3stat.length >= 2, "21708 pack must have simulated p2_3stat");
+  assert.ok(received2.some((p) => p.id === 21702), "opponent must receive live 21702 score/rank update via hub");
+  assert.ok(received2.some((p) => p.id === 21709), "opponent must receive live 21709 battle log push via hub");
 });
