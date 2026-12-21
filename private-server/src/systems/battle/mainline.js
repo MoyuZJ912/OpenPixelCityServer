@@ -296,6 +296,7 @@ export function mainlineStartGuard(ctx) {
     enemyName: String(row.n2a3me || `关卡${requested}`),
     playId,
     battleType: 1,
+    lineupType: 1,
   });
   const push = {
     g2u3ard: requested,
@@ -710,7 +711,6 @@ export function mainlineHangupQuick(ctx) {
   const goods = produceGoods(hangupRates(ctx, st.guard), quickSec);
   const oldLevels = hangupLevels(ctx);
   const levels = goods.length ? grantRewardAndLevel(ctx, goods) : null;
-  h.gainTime = now;
   save(ctx);
   pushPlayerSync(ctx);
   if (levels) pushPlayerLevelUp(ctx, levels);

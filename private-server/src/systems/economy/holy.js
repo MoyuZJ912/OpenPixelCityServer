@@ -439,7 +439,7 @@ export function holyDraw(ctx) {
   savePlayer(ctx);
   pushPlayerInfo(ctx);
   pushBagDiff(ctx, before, [...affected]);
-  pushRewardNotice(ctx, 1, rewards);
+  // 客户端 bc1p12721s 会从 12721.reward 自己弹出结算框，不再重复推送 11311(t2y3pe=1)
 
   return {
     code: 1,

@@ -1,7 +1,7 @@
 // 每日福利礼包（23131/23132，actctrl dailyde3a2l）：
 // 列表来自 a4c5tivity_gift_cfg（g2i3ft_type=6），免费礼包用 23132 领取。
 import { getEconomy, parseGoods, grantItems, safeInt, dayKey } from "./state.js";
-import { ensureCore } from "../core/state.js";
+import { ensureCore, pushRewardTip } from "../core/state.js";
 import { captureBag, pushBagDiff, pushPlayerInfo, baseIdsOf } from "./recruit-common.js";
 
 const PATH = "systems/economy/shops.js";
@@ -31,14 +31,12 @@ export function registerShops(dispatch, api) {
       i2d: g.id,
       b2u3y_times: Math.max(0, safeInt(econ.dailyDeal.bought[String(g.id)], 0)),
     }));
-    let isBuy = 0;
+    const isBuy = econ.dailyDeal.bundleBought ? 1 : 0;
     let isCost = 0;
     for (const g of dailyGifts(api)) {
-      const free = safeInt(g.cfg.c2h3arge_id, 0) === 0;
+      const paid = safeInt(g.cfg.c2h3arge_id, 0) > 0;
       const bought = safeInt(econ.dailyDeal.bought[String(g.id)], 0);
-      const limit = safeInt(g.cfg.l2i3mit_num, 1) || 1;
-      if (free && bought < limit) isBuy = 1;
-      if (!free) isCost = 1;
+      if (paid && bought > 0) isCost = 1;
     }
     if (dirty && ctx.player) ctx.store.savePlayer(ctx.player);
     return {
@@ -79,6 +77,7 @@ export function registerShops(dispatch, api) {
     ctx.store.savePlayer(ctx.player);
     pushPlayerInfo(ctx);
     if (affected.length) pushBagDiff(ctx, before, affected);
+    pushRewardTip(ctx, reward, 1);
     return {
       c2o3de: 1,
       m2s3g: "ok",

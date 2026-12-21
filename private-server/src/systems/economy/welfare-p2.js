@@ -303,12 +303,12 @@ export function registerWelfareP2(dispatch, api) {
     const conf = api.firstChargeCfg() || {};
     const one = Object.entries(conf["2"] || {}).map(([key, row]) => {
       const id = safeInt(row && row.i2d, safeInt(key, 0));
-      const bought = safeInt(fc.springBought[String(id)], 0);
+      const bought = safeInt(fc.springBought[`2:${id}`], 0);
       return { gift_id: id, status: bought ? 2 : 0 };
     });
     const two = Object.entries(conf["3"] || {}).map(([key, row]) => {
       const id = safeInt(row && row.i2d, safeInt(key, 0));
-      const bought = safeInt(fc.springBought[String(id)], 0);
+      const bought = safeInt(fc.springBought[`3:${id}`], 0);
       return { gift_id: id, status: bought ? 2 : 0 };
     });
     return { activity_id: activityId, one_list: one, two_list: two, buy_sec: 0 };
@@ -465,9 +465,17 @@ export function registerWelfareP2(dispatch, api) {
     const id = safeInt(ctx.data.i2d, 0);
     const fail = (msg) => ({ r2e3s: 0, m2s3g: msg, i2d: id });
     const conf = (api.shareCfg() || {})["5"] || {};
-    if (!Object.values(conf).some((r) => isObject(r) && safeInt(r.i2d, 0) === id)) return fail("配置不存在");
-    if (!st.team.includes(id)) st.team.push(id);
+    const row = Object.values(conf).find((r) => isObject(r) && safeInt(r.i2d, 0) === id);
+    if (!row) return fail("配置不存在");
+    if (st.team.includes(id)) return fail("奖励已领取");
+    const rewards = parseGoods(row.r2e3ward);
+    const affected = baseIdsOf(rewards);
+    const before = captureBag(ensureCore(ctx.player, ctx.config).core, affected);
+    if (rewards.length) grantItems(econ, rewards);
+    st.team.push(id);
     save(ctx);
+    pushPlayerInfo(ctx);
+    if (affected.length) pushBagDiff(ctx, before, affected);
     return { r2e3s: 1, m2s3g: "ok", i2d: id };
   }, "游戏圈/组队绑定：校验 s4h5are_cfg[5] 并幂等");
 
@@ -486,7 +494,7 @@ export function registerWelfareP2(dispatch, api) {
     return { c2o3de: 1, m2s3g: "ok" };
   }, "DSF 绑定/跳转确认");
 
-  // 23400 福利页入口/活动预取
+  // 23400 福利页入口/活动预取（同时下发活动列表，避免登录时活动中心空白）
   reg(23400, async (ctx) => {
     const entrance = [];
     for (const [key, row] of Object.entries(welfareRows(api, 6))) {
@@ -504,8 +512,14 @@ export function registerWelfareP2(dispatch, api) {
       });
     }
     entrance.sort((a, b) => a.i2d - b.i2d);
-    return { e2n3trance_list: entrance, a2c3tivity_list: [] };
-  }, "福利页预取：w4e5lfare_cfg[6] 入口列表");
+    let actList = [];
+    if (typeof ctx._getActivityCatalog === "function") {
+      try { actList = ctx._getActivityCatalog(ctx) || []; } catch { actList = []; }
+    } else if (globalThis.__xkBuildActivityCatalog) {
+      try { actList = globalThis.__xkBuildActivityCatalog(ctx) || []; } catch { actList = []; }
+    }
+    return { e2n3trance_list: entrance, a2c3tivity_list: actList };
+  }, "福利页预取：w4e5lfare_cfg[6] 入口列表 + 动态活动目录");
 
   // 23148 奖励列表 / 22209-22217 福利活动读 / 12084 英雄转换：按客户端协议返回空列表。
   reg(23148, async () => ({ r2e3ward_list: [] }), "福利页 23148 奖励预取（当前无进行中配置）");

@@ -13,6 +13,7 @@ import {
   nextGuardId,
 } from "./common.js";
 import { simulateBattle, build30001Packet, normalizeMonsterBaseId } from "./engine.js";
+import { grantItems } from "../ext-helpers.js";
 import { recordProgressionEvent } from "../progression.js";
 
 const PATH = "systems/battle/realm.js";
@@ -113,8 +114,16 @@ export default {
         enemyName: info.name,
         playId,
         battleType: REALM_BATTLE_TYPE,
+        lineupType: type === 102 ? 37 : 36, // bc1eBzTp.RealmTow3e2r1/2
       });
       pushRealmSettle(ctx, type, targetGuard, sim);
+      if (sim.win) {
+        const gRow = idx.realm.guards.get(targetGuard);
+        const rw = gRow && Array.isArray(gRow.reward) ? gRow.reward : [];
+        if (rw.length > 0) {
+          grantItems(ctx, rw.map((x) => ({ id: num(x.b2a3se_id), num: num(x.n2u3m) })).filter((x) => x.id > 0 && x.num > 0));
+        }
+      }
       persist(ctx);
       try {
         recordProgressionEvent(ctx, 103, 1); // main_task 507: 5-7 挑战深境试炼

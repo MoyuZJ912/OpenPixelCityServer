@@ -339,6 +339,8 @@ export function registerWish(dispatch, api) {
       econ.holy.day = today;
     }
     const giftId = safeInt(ctx.data.gift_id, 0);
+    const holyCfg4 = table(ctx, "holy_goods_lottery_cfg")?.["4"] || {};
+    const inHoly = Object.values(holyCfg4).some((row) => isObject(row) && safeInt(row.g2i3ft_id, 0) === giftId);
     const giftConf = (api.activityGift() || {})["2"] || {};
     const g = giftConf[String(giftId)];
     const fail = (msg) => ({
@@ -347,7 +349,7 @@ export function registerWish(dispatch, api) {
       gift_id: giftId,
       buy_times: Math.max(0, safeInt(econ.holy.buyTimes[String(giftId)], 0)),
     });
-    if (!g) return fail("礼包不存在");
+    if (!g || (!inHoly && safeInt(g.g2i3ft_type, 0) !== 29)) return fail("礼包不存在");
     if (!giftUnlocked(ctx, g)) return fail("礼包尚未解锁");
     const limit = safeInt(g.l2i3mit_num, 0);
     const bought = Math.max(0, safeInt(econ.holy.buyTimes[String(giftId)], 0));

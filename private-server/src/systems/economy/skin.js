@@ -32,12 +32,20 @@ function save(ctx) {
   }
 }
 
-/** 皮肤当前星级：按 h4e5ro_fashion_cfg 中同一 f2a3shion_id 的已拥有道具推算。 */
-function skinStar(api, entry, econ) {
+/** 皮肤当前星级：同时检查已激活的 player.state.heroExt.fashions 与背包未激活道具。 */
+function skinStar(api, entry, econ, player) {
   const hero = (api.get("h4e5ro_fashion_cfg") || {})["1"] || {};
   const fid = safeInt(entry.f2a3shion_id, 0);
   let maxStar = 0;
   let owned = false;
+  const fashions = player?.state?.heroExt?.fashions;
+  if (isObject(fashions)) {
+    for (const heroMap of Object.values(fashions)) {
+      if (!isObject(heroMap)) continue;
+      const s = safeInt(heroMap[String(fid)], 0);
+      if (s > 0) { owned = true; maxStar = Math.max(maxStar, s); }
+    }
+  }
   for (const row of Object.values(hero)) {
     if (!isObject(row) || safeInt(row.f2a3shion_id, 0) !== fid) continue;
     if (itemCount(econ, safeInt(row.i2t3em_id, 0)) > 0) {
@@ -64,10 +72,10 @@ export function registerSkin(dispatch, api) {
     const counts = ensureSkins(econ);
     const list = Object.entries(cfg(api))
       .map(([id, entry]) => ({ id: safeInt(entry && entry.i2d, safeInt(id, 0)), entry }))
-      .filter((x) => x.id > 0 && isObject(x.entry) && safeInt(x.entry.s2e3ll_start, 0) !== 0)
+      .filter((x) => x.id > 0 && isObject(x.entry) && (isObject(x.entry.s2e3ll_start) || safeInt(x.entry.s2e3ll_start, 0) !== 0))
       .map(({ id, entry }) => ({
         i2d: id,
-        s2t3ar: skinStar(api, entry, econ),
+        s2t3ar: skinStar(api, entry, econ, ctx.player),
         t2i3mes: Math.max(0, safeInt(counts[String(id)], 0)),
       }))
       .sort((a, b) => a.i2d - b.i2d);

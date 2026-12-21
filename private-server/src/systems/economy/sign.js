@@ -1,7 +1,7 @@
 // 签到/福利领取协议：118xx（s4i5gn_cfg 每日签到/累计签到/八日签到）
 // 以及 23472/23473（活动每日签到，y4y5_national_single_cfg）。
-import { getEconomy, parseGoods, grantItems, safeInt, dayKey } from "./state.js";
-import { ensureCore } from "../core/state.js";
+import { getEconomy, parseGoods, grantItems, safeInt, dayKey, openDay } from "./state.js";
+import { ensureCore, pushRewardTip } from "../core/state.js";
 import { captureBag, pushBagDiff, pushPlayerInfo, baseIdsOf } from "./recruit-common.js";
 
 const PATH = "systems/economy/sign.js";
@@ -49,7 +49,7 @@ export function registerSign(dispatch, api) {
   // 11800 签到主信息
   reg(11800, async (ctx) => {
     const info = claimInfo(ctx, api);
-    const { econ, sign, total, stage, day, dirty } = info;
+    const { econ, sign, total, stage, day, today, dirty } = info;
     const sections = signSections(api);
     const claimed = new Set((sign.claimed || []).map((x) => Number(x)));
     const lineClaimed = new Set((sign.lineClaimed || []).map((x) => Number(x)));
@@ -59,15 +59,17 @@ export function registerSign(dispatch, api) {
     const lxReward = stageEntries(sections.line, stage)
       .filter((e) => lineClaimed.has(safeInt(e.i2d, 0)))
       .map((e) => ({ i2d: safeInt(e.i2d, 0) }));
+    const unlockedDay = sign.lastClaimDay === today ? Math.max(1, total) : Math.max(1, total + 1);
+    const lxProgress = total % 30 === 0 && total > 0 && sign.lastClaimDay === today ? 30 : (total % 30);
     if (dirty && ctx.player) ctx.store.savePlayer(ctx.player);
     return {
       s2t3age: stage,
-      t2o3tal_day: total,
+      t2o3tal_day: unlockedDay,
       l2x3_stage: stage,
-      l2x3_day: day,
+      l2x3_day: lxProgress,
       r2e3ward: reward,
       l2x3_reward: lxReward,
-      i2s3_get_charge: sign.chargeUnlocked ? 1 : 0,
+      i2s3_get_charge: sign.chargeClaimDay === today ? 1 : 0,
     };
   }, "每日签到主信息（s4i5gn_cfg，state 持久化）");
 
@@ -84,11 +86,30 @@ export function registerSign(dispatch, api) {
       if (!sign.chargeUnlocked) {
         return { c2o3de: 0, m2s3g: "需先充值解锁该签到奖励", i2d: id, t2y3pe: type };
       }
+      if (sign.chargeClaimDay === today) {
+        return { c2o3de: 0, m2s3g: "今日充值双倍签到已领取", i2d: id, t2y3pe: type };
+      }
+      const reward = parseGoods(entry.s2i3gn);
+      const affected = baseIdsOf(reward);
+      const before = captureBag(ensureCore(ctx.player, ctx.config).core, affected);
+      grantItems(econ, reward);
+      sign.chargeClaimDay = today;
+      ctx.store.savePlayer(ctx.player);
+      pushPlayerInfo(ctx);
+      if (affected.length) pushBagDiff(ctx, before, affected);
+      pushRewardTip(ctx, reward, 1);
+      return { c2o3de: 1, m2s3g: "ok", i2d: id, t2y3pe: type };
     }
     if (safeInt(entry.d2a3y, 0) !== day) {
       return { c2o3de: 0, m2s3g: "今日签到奖励尚未开放", i2d: id, t2y3pe: type };
     }
-    if ((sign.claimed || []).map(Number).includes(id) || sign.lastClaimDay === today) {
+    if (sign.lastClaimDay === today) {
+      return { c2o3de: 0, m2s3g: "今日已签到", i2d: id, t2y3pe: type };
+    }
+    if (day === 1 && sign.totalDay >= 90 && (sign.claimed || []).map(Number).includes(id)) {
+      sign.claimed = [];
+    }
+    if ((sign.claimed || []).map(Number).includes(id)) {
       return { c2o3de: 0, m2s3g: "今日已签到", i2d: id, t2y3pe: type };
     }
     const reward = parseGoods(entry.s2i3gn);
@@ -102,13 +123,14 @@ export function registerSign(dispatch, api) {
     ctx.store.savePlayer(ctx.player);
     pushPlayerInfo(ctx);
     if (affected.length) pushBagDiff(ctx, before, affected);
+    pushRewardTip(ctx, reward, 1);
     return { c2o3de: 1, m2s3g: "ok", i2d: id, t2y3pe: type };
   }, "每日签到领取；写 state+发奖");
 
   // 11802 领取累计签到奖励
   reg(11802, async (ctx) => {
     const info = claimInfo(ctx, api);
-    const { econ, sign, stage, day } = info;
+    const { econ, sign, stage, total, today } = info;
     const id = safeInt(ctx.data.i2d, 0);
     const sections = signSections(api);
     const entry = findById(sections.line, stage, id);
@@ -116,7 +138,8 @@ export function registerSign(dispatch, api) {
     if ((sign.lineClaimed || []).map(Number).includes(id)) {
       return { c2o3de: 0, m2s3g: "奖励已领取", i2d: id };
     }
-    if (day < safeInt(entry.d2a3y, 0)) {
+    const lxProgress = total % 30 === 0 && total > 0 && sign.lastClaimDay === today ? 30 : (total % 30);
+    if (lxProgress < safeInt(entry.d2a3y, 0)) {
       return { c2o3de: 0, m2s3g: "签到天数不足", i2d: id };
     }
     const reward = parseGoods(entry.c2o3ntinuity);
@@ -128,6 +151,7 @@ export function registerSign(dispatch, api) {
     ctx.store.savePlayer(ctx.player);
     pushPlayerInfo(ctx);
     if (affected.length) pushBagDiff(ctx, before, affected);
+    pushRewardTip(ctx, reward, 1);
     return { c2o3de: 1, m2s3g: "ok", i2d: id };
   }, "累计签到领取；写 state+发奖");
 
@@ -151,9 +175,10 @@ export function registerSign(dispatch, api) {
         }));
         return { day: dayNo, item_list: items };
       });
+    const availDays = Math.min(8, Math.max(safeInt(eight.totalDay, 1), openDay(ctx.player, ctx.now)));
     if (dirty && ctx.player) ctx.store.savePlayer(ctx.player);
     return {
-      t2o3tal_day: safeInt(eight.totalDay, 1),
+      t2o3tal_day: availDays,
       r2e3ward: [...claimed].sort((a, b) => a - b).map((d) => ({ d2a3y: d })),
       l2i3st: list.map((x) => ({
         d2a3y: x.day,
@@ -172,7 +197,8 @@ export function registerSign(dispatch, api) {
     if ((eight.claimed || []).map(Number).includes(dayNo)) {
       return { c2o3de: 0, m2s3g: "奖励已领取", d2a3y: dayNo };
     }
-    if (dayNo > safeInt(eight.totalDay, 1)) {
+    const availDays = Math.min(8, Math.max(safeInt(eight.totalDay, 1), openDay(ctx.player, ctx.now)));
+    if (dayNo > availDays) {
       return { c2o3de: 0, m2s3g: "签到天数不足", d2a3y: dayNo };
     }
     const sections = signSections(api);
@@ -184,12 +210,11 @@ export function registerSign(dispatch, api) {
     grantItems(econ, reward);
     eight.claimed = eight.claimed || [];
     eight.claimed.push(dayNo);
-    if (dayNo >= safeInt(eight.totalDay, 1) && safeInt(eight.totalDay, 1) < 8) {
-      eight.totalDay = safeInt(eight.totalDay, 1) + 1;
-    }
+    eight.totalDay = availDays;
     ctx.store.savePlayer(ctx.player);
     pushPlayerInfo(ctx);
     if (affected.length) pushBagDiff(ctx, before, affected);
+    pushRewardTip(ctx, reward, 1);
     return { c2o3de: 1, m2s3g: "ok", d2a3y: dayNo };
   }, "八日签到领取；写 state+发奖");
 
@@ -211,7 +236,7 @@ export function registerSign(dispatch, api) {
     if (!Array.isArray(st.claimed)) st.claimed = [];
     econ.activitySign.byAct[String(activityId)] = st;
     const maxDay = entries.length ? safeInt(entries[entries.length - 1].d2a3y, 0) : 0;
-    const currentDay = Math.min(maxDay, st.claimed.length + 1);
+    const currentDay = Math.min(maxDay, Math.max(1, openDay(ctx.player, ctx.now)));
     return {
       a2c3tivity_id: activityId,
       a2c3c_day: currentDay,
@@ -241,9 +266,9 @@ export function registerSign(dispatch, api) {
     }
     const currentDay = Math.min(
       safeInt(entries[entries.length - 1].d2a3y, 0),
-      st.claimed.length + 1,
+      Math.max(1, openDay(ctx.player, ctx.now)),
     );
-    if (dayNo !== currentDay) {
+    if (dayNo > currentDay || dayNo <= 0) {
       return { c2o3de: 0, m2s3g: "签到天数不足", a2c3tivity_id: activityId, d2a3y: dayNo };
     }
     const entry = entries.find((e) => safeInt(e.d2a3y, 0) === dayNo);
@@ -258,6 +283,7 @@ export function registerSign(dispatch, api) {
     ctx.store.savePlayer(ctx.player);
     pushPlayerInfo(ctx);
     if (affected.length) pushBagDiff(ctx, before, affected);
+    pushRewardTip(ctx, reward, 1);
     return { c2o3de: 1, m2s3g: "ok", a2c3tivity_id: activityId, d2a3y: dayNo };
   }, "活动签到领取；写 state+发奖");
 }

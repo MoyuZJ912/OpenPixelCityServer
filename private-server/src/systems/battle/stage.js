@@ -12,6 +12,7 @@ import {
   persist,
 } from "./common.js";
 import { simulateBattle, build30001Packet } from "./engine.js";
+import { grantItems } from "../ext-helpers.js";
 
 const PATH = "systems/battle/stage.js";
 const WORLD_SYS_UID = "__xk_world_system__";
@@ -171,6 +172,7 @@ export default {
         enemyName: `征战守军${guard}`,
         playId,
         battleType: 14, // bc1eBzZdTp.Gc3l2d
+        lineupType: 26, // bc1eBzTp.Gc3l2d
       });
       const firstClear = sim.win && num(s.guardStars[guard]) === 0;
       let added = 0;
@@ -197,6 +199,9 @@ export default {
         }
       }
       pushStageSettle(ctx, guard, reward, sim);
+      if (reward.length > 0) {
+        grantItems(ctx, reward.map((r) => ({ id: num(r.b2a3se_id), num: num(r.n2u3m) })).filter((r) => r.id > 0 && r.num > 0));
+      }
       persist(ctx);
       return {
         c2o3de: 1,

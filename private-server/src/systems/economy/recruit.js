@@ -15,7 +15,7 @@ import {
 import { ensureCore, addHeroByBase } from "../core/state.js";
 import { heroList } from "../core/hero.js";
 import { playerInfo } from "../core/player.js";
-import { recordProgressionEvent, PROGRESSION_EVENT_TYPES } from "../progression.js";
+import { pushRewardTip } from "../core/state.js";
 import { captureBag, pushBagDiff, baseIdsOf } from "./recruit-common.js";
 
 const PATH = "systems/economy/recruit.js";
@@ -442,6 +442,50 @@ function recruitDraw(ctx, rows) {
   pushPlayerInfo(ctx);
   pushBagDiff(ctx, beforeBag, costBagIds);
   pushHeroList(ctx);
+  // 推送 12700 更新客户端每日免费次数，防止免费单抽按钮残留并二次静默扣券/扣钻
+  try {
+    const view12700 = Object.entries(recruitTypes(api)).map(([k, cfg]) => {
+      const t = safeInt(cfg?.t2y3pe ?? k, 0);
+      const rSt = typeState(rec, t);
+      return {
+        t2y3pe: t,
+        d2a3ily_count: rSt.daily_count,
+        t2o3tal_count: rSt.sum_count,
+        b2a3o_di: rSt.pity,
+      };
+    }).filter((x) => x.t2y3pe > 0);
+    if (typeof ctx.send === "function") {
+      ctx.send(12700, {
+        l2i3st: view12700,
+        f2r3ee_count: safeInt(rec.types?.["1"]?.daily_count, 0),
+        p2i3ty: safeInt(rec.types?.["1"]?.pity, 0),
+      });
+    }
+  } catch { /* ignore */ }
+  // 阵营招募(3-6)客户端跳过英雄结果弹窗，需推送 11311(t2y3pe=8) 展示奖励
+  if (type >= 3 && type <= 6) {
+    const tipRewards = [
+      ...bonus.map((b) => ({ id: b.base_id, num: b.num })),
+      ...results.map((r) => ({ id: r.b2a3se_id, num: 1 })),
+    ];
+    pushRewardTip(ctx, tipRewards, 8);
+  }
+  // 推送 12005 同步图鉴
+  if (results.some((r) => r.i2s3_show_new === 1) && typeof ctx.send === "function") {
+    try {
+      const coreHeroes = ensureCore(ctx.player, ctx.config).core?.heroes?.list || [];
+      const seen = new Set();
+      const ids = [];
+      for (const h of coreHeroes) {
+        const bid = safeInt(h?.b2a3se_id, 0);
+        if (bid > 0 && !seen.has(bid)) {
+          seen.add(bid);
+          ids.push({ b2a3se_id: bid, i2s3_award: 0, m2a3x_star: Math.max(1, safeInt(h?.s2t3ar, 1)) });
+        }
+      }
+      ctx.send(12005, { i2d3s: ids });
+    } catch { /* ignore */ }
+  }
 
   try {
     recordProgressionEvent(ctx, PROGRESSION_EVENT_TYPES.recruitHero, count);

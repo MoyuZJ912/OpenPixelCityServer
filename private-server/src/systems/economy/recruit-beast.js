@@ -329,8 +329,15 @@ export function beastDraw(ctx) {
       st.lucky = 0;
     } else {
       const idx = Math.min(pool.length - 1, Math.floor(nextRandom(beast) * pool.length));
-      addReward(pool[idx].i2t3em_id, pool[idx].i2t3em_num);
-      st.lucky = Math.min(LUCKY_MAX, st.lucky + 1);
+      const hit = pool[idx];
+      addReward(hit.i2t3em_id, hit.i2t3em_num);
+      const upTarget = selectablePositions(pool, nowMs(ctx)).get(st.pos)
+        || selectablePositions(goods, nowMs(ctx)).get(st.pos);
+      if (upTarget && safeInt(hit.i2t3em_id, 0) === safeInt(upTarget.i2t3em_id, 0) && safeInt(hit.p2o3s, 0) === safeInt(st.pos, -1)) {
+        st.lucky = 0;
+      } else {
+        st.lucky = Math.min(LUCKY_MAX, st.lucky + 1);
+      }
     }
   }
 

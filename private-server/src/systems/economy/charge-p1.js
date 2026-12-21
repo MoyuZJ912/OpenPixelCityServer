@@ -147,7 +147,8 @@ export function registerChargeP1(dispatch, api) {
     const st = isObject(econ.monthCards[String(id)]) ? econ.monthCards[String(id)] : {};
     const times = Math.max(0, safeInt(st.times, 0));
     const limit = Math.max(1, safeInt(cfg.t2i3mes, 1));
-    if (times >= limit) return fail("月卡已激活");
+    const nowS = Math.floor(Number(ctx.now) / 1000);
+    if (times >= limit && safeInt(st.expireAt, 0) > nowS) return fail("月卡已激活");
     const days = Math.max(1, safeInt(cfg.d2a3y, 1));
     const daily = parseGoods(cfg.d2a3ily_reward).map((g) => ({
       base_id: g.base_id,

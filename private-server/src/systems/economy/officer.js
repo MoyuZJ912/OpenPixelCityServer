@@ -19,6 +19,7 @@ import {
 import { recordMainTaskEvent } from "../core/task.js";
 import { syncGuideTriggers, deriveMainTaskValue } from "../guide-engine.js";
 import { playerInfo } from "../core/player.js";
+import { configIndex, pushBattlePassMapping } from "../battle/common.js";
 
 const MAX_OFFICER_LEVEL = 40;
 
@@ -271,6 +272,7 @@ export function registerOfficer(dispatch) {
     // 主城等级类主线（type 81/100 等）使用官职等级派生；同步 11101 更新 o2f3ficer 并触发引导重算。
     recordMainTaskEvent(ctx, 81, nextLevel, { mode: "max", sync: false });
     recordMainTaskEvent(ctx, 100, nextLevel, { mode: "max", sync: false });
+    pushBattlePassMapping(ctx.player, 3, configIndex(ctx.config), ctx, ctx.now || Date.now());
     pushPlayerInfo(ctx);
     syncGuideTriggers(ctx);
     return { c2o3de: 1, m2s3g: "ok", level: nextLevel };

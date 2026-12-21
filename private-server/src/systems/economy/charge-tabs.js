@@ -67,13 +67,11 @@ export function buildDailyDealResponse(econ, api, nowMs, openDayValue = 1) {
     i2d: g.id,
     b2u3y_times: Math.max(0, safeInt(gift.bought[String(g.id)], 0)),
   }));
-  let isBuy = 0;
+  const isBuy = gift.bundleBought ? 1 : 0;
   let isCost = 0;
   for (const g of gifts) {
     const bought = Math.max(0, safeInt(gift.bought[String(g.id)], 0));
-    const limit = safeInt(g.cfg.l2i3mit_num, 1) || 1;
-    if (safeInt(g.cfg.c2h3arge_id, 0) === 0 && bought < limit) isBuy = 1;
-    if (safeInt(g.cfg.c2h3arge_id, 0) > 0) isCost = 1;
+    if (safeInt(g.cfg.c2h3arge_id, 0) > 0 && bought > 0) isCost = 1;
   }
   return {
     l2i3st: list,

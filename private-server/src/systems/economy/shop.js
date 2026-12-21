@@ -278,8 +278,10 @@ function currentAutoSelected(st, candidates) {
 function coolDownTime(shop, st, nowS) {
   const type = safeInt(shop.r2e3fresh_type, 0);
   if (type !== 1 && type !== 3) return 0;
-  if (!st.nextRefreshAt) {
-    st.nextRefreshAt = nowS + Math.max(1, safeInt(shop.r2e3fresh_time, 1)) * HOUR_SECONDS;
+  const rt = safeInt(shop.r2e3fresh_time, 1);
+  const stepSec = rt === 2 ? 7 * 86400 : (rt === 3 ? 30 * 86400 : 86400);
+  if (!st.nextRefreshAt || nowS >= safeInt(st.nextRefreshAt, 0)) {
+    st.nextRefreshAt = nowS + stepSec;
   }
   return safeInt(st.nextRefreshAt, 0);
 }
@@ -422,6 +424,10 @@ export function registerShop(dispatch, api) {
     if (refreshType !== 2 && refreshType !== 3) return fail("该商店不可刷新");
     const st = ensureShopState(econ, shopId);
     const p = periods(ctx.now);
+    if (st.refreshDay !== p.day) {
+      st.refreshDay = p.day;
+      st.refreshCount = 0;
+    }
     const maxTimes = shopMaxTimes(shop);
     const freeNum = safeInt(shop.f2r3ee_num, 0);
     if (maxTimes > 0 && safeInt(st.refreshCount, 0) >= maxTimes) return fail("刷新次数已达上限");

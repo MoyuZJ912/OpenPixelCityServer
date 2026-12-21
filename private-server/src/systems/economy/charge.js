@@ -19,7 +19,8 @@ import {
   dayKey,
 } from "./state.js";
 import { activatePrivilege } from "./privilege.js";
-import { ensureCore } from "../core/state.js";
+import { ensureCore, pushRewardTip, bagTypeForBase, bagItemView } from "../core/state.js";
+import { captureBag, pushBagDiff, baseIdsOf } from "./recruit-common.js";
 import { playerInfo } from "../core/player.js";
 import {
   buildStarShopGiftIds,
@@ -273,7 +274,9 @@ function applyChargeDelivery(ctx, api, econ, chargeId) {
     for (const [key, row] of Object.entries(firstCfg[section] || {})) {
       if (!isObject(row)) continue;
       if (safeInt(row.c2h3arge_id, 0) !== chargeId) continue;
-      econ.firstCharge.springBought[String(safeInt(row.i2d ?? key, 0))] = 1;
+      const rid = safeInt(row.i2d ?? key, 0);
+      econ.firstCharge.springBought[`${section}:${rid}`] = 1;
+      econ.firstCharge.springBought[String(rid)] = 1;
     }
   }
 
@@ -304,7 +307,11 @@ function applyChargeDelivery(ctx, api, econ, chargeId) {
     const id = safeInt(row.i2d ?? key, 0);
     if (id <= 0) continue;
     const activated = activatePrivilege(econ, api, id, ctx.now);
-    if (activated && activated.changed) flags.privilegeIds.push(id);
+    if (activated && activated.changed) {
+      flags.privilegeIds.push(id);
+      const privReward = parseGoods(row.a2w3ard);
+      if (privReward.length) grantItems(econ, privReward);
+    }
   }
 
   // a4c5tivity_gift_cfg 里所有 c2h3arge_id 指向该商品的活动礼包：
@@ -332,11 +339,27 @@ function applyChargeDelivery(ctx, api, econ, chargeId) {
       flags.vip = true;
     } else if (type === 51) {
       if (!isObject(econ.foreverCard)) econ.foreverCard = { buyStatus: 0, leadStatus: 0, giftStatus: 0, giftClaimDay: "", leadClaimed: 0 };
-      econ.foreverCard.buyStatus = 1;
-      econ.foreverCard.leadStatus = 1;
-      econ.foreverCard.giftStatus = 1;
-      econ.foreverCard.giftClaimDay = "";
+      if (!econ.foreverCard.buyStatus) {
+        econ.foreverCard.buyStatus = 1;
+        econ.foreverCard.leadStatus = 1;
+        econ.foreverCard.giftStatus = 1;
+        econ.foreverCard.giftClaimDay = "";
+      }
       flags.forever = true;
+    } else if (type === 8 && giftId > 0) {
+      if (!isObject(econ.recruit)) econ.recruit = {};
+      if (!isObject(econ.recruit.beast)) econ.recruit.beast = { buyTimes: {} };
+      if (!isObject(econ.recruit.beast.buyTimes)) econ.recruit.beast.buyTimes = {};
+      econ.recruit.beast.buyTimes[String(giftId)] = safeInt(econ.recruit.beast.buyTimes[String(giftId)], 0) + 1;
+    } else if (type === 9 && giftId > 0) {
+      if (!isObject(econ.recruit)) econ.recruit = {};
+      if (!isObject(econ.recruit.rune)) econ.recruit.rune = { buyTimes: {} };
+      if (!isObject(econ.recruit.rune.buyTimes)) econ.recruit.rune.buyTimes = {};
+      econ.recruit.rune.buyTimes[String(giftId)] = safeInt(econ.recruit.rune.buyTimes[String(giftId)], 0) + 1;
+    } else if (type === 29 && giftId > 0) {
+      if (!isObject(econ.holy)) econ.holy = { buyTimes: {} };
+      if (!isObject(econ.holy.buyTimes)) econ.holy.buyTimes = {};
+      econ.holy.buyTimes[String(giftId)] = safeInt(econ.holy.buyTimes[String(giftId)], 0) + 1;
     }
   }
 
@@ -345,20 +368,28 @@ function applyChargeDelivery(ctx, api, econ, chargeId) {
   const foreverChargeId = safeInt(((foreverCfg["1"] || {})["1"] || {}).v2a3l, 0);
   if (foreverChargeId && foreverChargeId === chargeId) {
     if (!isObject(econ.foreverCard)) econ.foreverCard = { buyStatus: 0, leadStatus: 0, giftStatus: 0, giftClaimDay: "", leadClaimed: 0 };
-    econ.foreverCard.buyStatus = 1;
-    econ.foreverCard.leadStatus = 1;
-    econ.foreverCard.giftStatus = 1;
-    econ.foreverCard.giftClaimDay = "";
+    if (!econ.foreverCard.buyStatus) {
+      econ.foreverCard.buyStatus = 1;
+      econ.foreverCard.leadStatus = 1;
+      econ.foreverCard.giftStatus = 1;
+      econ.foreverCard.giftClaimDay = "";
+    }
     flags.forever = true;
   }
 
   // 皮肤商城商品：c4h5arge_cfg type=5 / f4a5shion_shop_cfg 的 g2a3in_goods。
   const fashion = (api.fashionShopCfg() || {})["2"] || {};
-  for (const entry of Object.values(fashion)) {
+  for (const [fkey, entry] of Object.entries(fashion)) {
     if (!isObject(entry)) continue;
     if (safeInt(entry.c2h3arge_id, 0) !== chargeId && safeInt(entry.d2i3scount_charge_id, 0) !== chargeId) continue;
     const rewards = parseGoods(entry.g2a3in_goods);
     if (rewards.length) grantItems(econ, rewards);
+    const sid = safeInt(entry.i2d ?? fkey, 0);
+    if (sid > 0) {
+      if (!isObject(econ.skins)) econ.skins = { counts: {} };
+      if (!isObject(econ.skins.counts)) econ.skins.counts = {};
+      econ.skins.counts[String(sid)] = safeInt(econ.skins.counts[String(sid)], 0) + 1;
+    }
     flags.skin = true;
   }
 
@@ -376,7 +407,19 @@ function sendChargeRefreshes(ctx, api, econ, flags) {
   })();
   if (info) safeSend(ctx, 11101, info);
   const core = econ.__core;
-  if (core) safeSend(ctx, 11116, { c2h3arge: safeInt(core.charge, 0) });
+  if (core) {
+    safeSend(ctx, 11116, { c2h3arge: safeInt(core.charge, 0) });
+    // 推送背包全量最新变更（确保充值发放的道具/礼包/皮肤立即可见）
+    const byType = new Map();
+    for (const it of core.bag?.items || []) {
+      const bid = safeInt(it?.b2a3se_id, 0);
+      if (bid <= 0) continue;
+      const t = bagTypeForBase(bid, ctx.config);
+      if (!byType.has(t)) byType.set(t, []);
+      byType.get(t).push(bagItemView(it));
+    }
+    for (const [t, list] of byType) safeSend(ctx, 11303, { t2y3pe: t, l2i3st: list });
+  }
   safeSend(ctx, 21101, { g2i3ft_list: buildStarShopGiftIds(econ) });
   safeSend(ctx, 21120, { l2i3st: buildMonthlyCardList(econ, api) });
   const day = openDay(ctx.player, ctx.now);

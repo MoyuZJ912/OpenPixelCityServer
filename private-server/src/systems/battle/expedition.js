@@ -12,6 +12,7 @@ import {
   pickBuffs,
   persist,
 } from "./common.js";
+import { grantItems } from "../ext-helpers.js";
 import { simulateBattle, build30001Packet } from "./engine.js";
 
 const PATH = "systems/battle/expedition.js";
@@ -40,7 +41,7 @@ function pushExpeditionSettle(ctx, st, sim) {
   ctx.send(16903, {
     g2u3ard: i16(st.guard),
     w2a3ve: i16(st.wave),
-    r2e3refresh_buff: buffList(st.refreshBuff),
+    r2e3fresh_buff: buffList(st.refreshBuff),
     h2e3ro_status: [],
     r2e3sult: sim.resultCode,
     r2e3ward: sim.win ? [{ b2a3se_id: 1, n2u3m: 10 }] : [],
@@ -130,8 +131,10 @@ export default {
         atkBonusPct,
         playId,
         battleType: 7, // bc1eBzZdTp.Guard3J2z
+        lineupType: 8, // bc1eBzTp.Guard3J2z1
       });
       if (sim.win) {
+        grantItems(ctx, [{ id: 1, num: 10 }]);
         if (wave < idx.expedition.maxWave) {
           st.wave = wave + 1;
         } else if (st.guard < idx.expedition.maxGuard) {

@@ -11,14 +11,16 @@ import {
   ensureBoss,
   persist,
 } from "./common.js";
-import { simulateBattle } from "./engine.js";
+import { fromInt64 } from "../core/state.js";
+import { simulateBattle, build30001Packet } from "./engine.js";
 
 const PATH = "systems/battle/boss.js";
 const BOSS_BATTLE_TYPE = 59; // bc1eBzZdTp.newyearboss
 
 function getBossCfg(config) {
   try {
-    return config && typeof config.get === "function" ? config.get("yy_byp_boss_cfg") : undefined;
+    if (!config || typeof config.get !== "function") return undefined;
+    return config.get("yy_sf_nian_cfg") || config.get("yy_byp_boss_cfg");
   } catch {
     return undefined;
   }
@@ -37,10 +39,10 @@ function bossBuffAtkPct(cfg) {
 }
 
 function estimatePlayerFc(player) {
-  const coreFc = num(player?.state?.core?.f2c, 0);
+  const coreFc = fromInt64(player?.state?.core?.f2c, 0);
   if (coreFc > 0) return coreFc;
   const heroes = Array.isArray(player?.state?.core?.heroes?.list) ? player.state.core.heroes.list.slice(0, 6) : [];
-  const sum = heroes.reduce((s, h) => s + num(h?.f2c, 0), 0);
+  const sum = heroes.reduce((s, h) => s + Math.max(0, fromInt64(h?.f2c, 0)), 0);
   if (sum > 0) return sum;
   return Math.max(1000, num(player?.level, 1) * 1500);
 }
@@ -51,9 +53,11 @@ function openDay(player, nowSec) {
   return Math.max(1, Math.floor((num(nowSec) - start) / 86400) + 1);
 }
 
-function damageRewardList(ctx, idx, cfg, st) {
+function damageRewardList(ctx, idx, cfg, st, actId) {
   const day = openDay(ctx.player, ctx.serverNow);
   const table = cfg && cfg[5] && typeof cfg[5] === "object" ? cfg[5] : {};
+  const claimedIds = ctx.player?.state?.activities?.coreC?.nyBoss?.[String(actId)]?.claimedIds || [];
+  const claimedSet = new Set(Array.isArray(claimedIds) ? claimedIds.map((x) => num(x, 0)) : []);
   const out = [];
   for (const raw of Object.values(table)) {
     if (!raw || typeof raw !== "object") continue;
@@ -61,10 +65,11 @@ function damageRewardList(ctx, idx, cfg, st) {
     const maxDay = num(raw.max_open_day, 9999);
     if (day < minDay || day > maxDay) continue;
     const threshold = num(raw.hurt);
+    const id = num(raw.i2d);
     out.push({
-      id: num(raw.i2d),
+      id,
       hurt: i64(threshold),
-      state: st.todayHurt >= threshold ? 1 : 0,
+      state: claimedSet.has(id) ? 2 : (st.todayHurt >= threshold ? 1 : 0),
     });
     if (out.length >= 20) break;
   }
@@ -77,7 +82,7 @@ function buildBossView(player, config, nowSec, actIdReq) {
   const actId = num(actIdReq) || idx.boss.defaultAct;
   const st = ensureBoss(player, actId, nowSec);
   const bossId = idx.boss.acts.get(actId) || idx.boss.defaultBoss;
-  const reward = damageRewardList({ player, serverNow: nowSec }, idx, cfg, st);
+  const reward = damageRewardList({ player, serverNow: nowSec }, idx, cfg, st, actId);
   return {
     act_id: actId,
     boss_list: [{ boss_id: num(bossId) }],
@@ -134,6 +139,7 @@ export default {
         maxRounds: bossMaxRounds(cfg),
         playId,
         battleType: BOSS_BATTLE_TYPE,
+        lineupType: 98,
       });
       const hurt = Math.max(1, Math.round(num(sim.totalDamageDealt, 0)));
       st.todayHurt = num(st.todayHurt) + hurt;
@@ -149,28 +155,22 @@ export default {
       st.logs.push({ name: "今日伤害", val: clamp(hurt, 0, 32767), sec: nowSec });
       if (st.logs.length > 10) st.logs = st.logs.slice(-10);
       persist(ctx);
+      if (typeof ctx.send === "function") {
+        ctx.send(30001, build30001Packet(sim, { battleType: BOSS_BATTLE_TYPE }));
+        ctx.send(23667, {
+          r2e3sult: sim.resultCode,
+          r2e3ward: [],
+          r2e3play_id: i64(sim.playId),
+          b2a3ttle_type: BOSS_BATTLE_TYPE,
+          r2e3sult1: sim.resultCode,
+          r2o3und_end: sim.roundEnd,
+          r2o3und_max: sim.roundMax,
+          o2b3jects: sim.o2b3jects,
+          p2_3stat: sim.p2_3stat,
+        });
+      }
       return { code: 1, msg: "ok", hurt: i64(st.todayHurt) };
-    }, { status: "implemented", path: PATH, note: "挑战活动 Boss：接入回合制战斗引擎 simulateBattle 结算真实伤害并写累计伤害/波次/日志/回放" });
-
-    dispatch.register(23690, (ctx) => {
-      const idx = configIndex(ctx.config);
-      const actId = num(ctx.data.act_id) || idx.boss.defaultAct;
-      const st = ensureBoss(ctx.player, actId, ctx.serverNow);
-      const selfLog = Array.isArray(st.logs) && st.logs.length > 0
-        ? st.logs.slice(-10).map((entry) => ({
-            name: String(entry.name || "今日伤害"),
-            val: i16(clamp(entry.val, 0, 32767)),
-            sec: num(entry.sec) || num(ctx.serverNow),
-          }))
-        : (st.todayHurt > 0
-            ? [{ name: "今日伤害", val: i16(clamp(st.todayHurt, 0, 32767)), sec: num(st.lastAttackSec) || num(ctx.serverNow) }]
-            : []);
-      return {
-        act_id: actId,
-        self_log: selfLog,
-        reward_notice: [],
-        task_list: [],
-      };
-    }, { status: "partial", path: PATH, note: "Boss 自身伤害日志真实（来自 simulateBattle），任务列表本机为空" });
+    }, { status: "implemented", path: PATH, note: "挑战活动 Boss：接入回合制战斗引擎 simulateBattle，推 30001 + 23667 并写累计伤害/波次/日志/回放" });
+    // 注：23690 为新春红包抽奖查询协议，交由 activities/act-core-c.js 注册，不再劫持
   },
 };

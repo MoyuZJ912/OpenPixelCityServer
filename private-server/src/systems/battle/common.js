@@ -133,7 +133,10 @@ function buildDaily(cfg) {
       type,
       level: num(v.l2e3vel),
       next: num(v.n2e3xt_guard),
-      reward: parseRewardString(v.r2e3ward),
+      reward: (() => {
+        const r = parseRewardString(v.r2e3ward);
+        return r.length ? r : parseRewardString(v.f2i3rst_reward);
+      })(),
     });
     if (!byType.has(type)) byType.set(type, []);
     byType.get(type).push(id);
@@ -160,7 +163,10 @@ function buildRealm(cfg) {
         type,
         level: num(v.l2e3vel),
         next: num(v.n2e3xt_guard),
-        reward: parseRewardString(v.r2e3ward),
+        reward: (() => {
+        const r = parseRewardString(v.r2e3ward);
+        return r.length ? r : parseRewardString(v.f2i3rst_reward);
+      })(),
       });
       if (!byType.has(type)) byType.set(type, []);
       byType.get(type).push(id);
@@ -208,7 +214,10 @@ function buildMain(cfg) {
       level: num(v.l2e3vel),
       chapter: num(v.c2h3apter),
       next: num(v.n2e3xt_guard),
-      reward: parseRewardString(v.r2e3ward),
+      reward: (() => {
+        const r = parseRewardString(v.r2e3ward);
+        return r.length ? r : parseRewardString(v.f2i3rst_reward);
+      })(),
       name: String(v.n2a3me ?? ""),
     });
   }
@@ -221,7 +230,10 @@ function buildMain(cfg) {
       id,
       chapter: num(v.c2h3apter),
       star: num(v.s2t3ar),
-      reward: parseRewardString(v.r2e3ward),
+      reward: (() => {
+        const r = parseRewardString(v.r2e3ward);
+        return r.length ? r : parseRewardString(v.f2i3rst_reward);
+      })(),
     });
   }
   for (const [key, raw] of Object.entries(objOf(cfg?.[6]))) {
@@ -638,14 +650,87 @@ export function setBattlePassPush(player, fn) {
   else BATTLE_PASS_PUSHERS.delete(player);
 }
 
-/** battlePass 共享状态读取：按 t2y3pe 分桶；缺省 0/空数组，t2y3pe 使用请求参数。 */
-export function battlePassView(player, type, idx) {
-  const bp = ensureBattlePassRoot(player).byType[String(num(type))];
-  const meta = idx && idx.token && idx.token.types ? idx.token.types.get(num(type)) : null;
+/**
+ * 计算并刷新战令/基金进度 s2c3hedule（写回 bucket.s2c3hedule；变更时推送 23103）。
+ * - mapping 1 (301..305 成长基金): 玩家等级 player.level
+ * - mapping 2 (401/501 特惠/豪华基金): 购买后天数（1..配置天数）
+ * - mapping 3 (601..605 名门/望族/世爵/君权/王统战令): 官职/领地等级 officer.level
+ * - mapping 101/102 (101..108/201 地下城战令): 由 16802 的 advanceBattlePass 推进，读取时不强行覆盖
+ */
+export function computeBattlePassSchedule(player, type, idx, nowMs = Date.now(), current = 0) {
+  const t = num(type);
+  const meta = idx && idx.token && idx.token.types ? idx.token.types.get(t) : null;
+  if (!meta) return num(current);
+  const bp = ensureBattlePassRoot(player).byType[String(t)];
+  const mapping = num(meta.mapping);
+  if (mapping === 1) {
+    return Math.max(1, num(player && player.level, 1));
+  }
+  if (mapping === 2) {
+    const purchaseAt = num(bp && bp.purchaseAt, 0);
+    if (purchaseAt <= 0) return 0;
+    const elapsedDays = Math.floor((Number(nowMs) / 1000 - purchaseAt) / 86400) + 1;
+    const maxDay = Math.max(1, num(meta.day, 30) || 30);
+    return Math.max(0, Math.min(maxDay, elapsedDays));
+  }
+  if (mapping === 3) {
+    return Math.max(1, num(player && player.state && player.state.economy && player.state.economy.officer && player.state.economy.officer.level, 1));
+  }
+  return num(current);
+}
+
+/**
+ * 刷新指定战令 bucket 的 s2c3hedule，返回 { schedule, changed, subType }。
+ * 若提供 pushFn（或玩家已注册 23100 推送），进度变化时主动推送 23103。
+ */
+export function refreshBattlePassBucket(player, type, idx, nowMs = Date.now(), pushFn = null) {
+  const t = num(type);
+  const meta = idx && idx.token && idx.token.types ? idx.token.types.get(t) : null;
+  const root = ensureBattlePassRoot(player);
+  const bp = root.byType[String(t)];
+  const subType = num((bp && bp.s2u3b_type) ?? (meta && meta.subType), 1) || 1;
+  const cur = bp ? num(bp.s2c3hedule) : 0;
+  const next = computeBattlePassSchedule(player, t, idx, nowMs, cur);
+  let changed = false;
+  if (bp && next !== cur) {
+    bp.s2c3hedule = next;
+    changed = true;
+    const push = typeof pushFn === "function" ? pushFn : BATTLE_PASS_PUSHERS.get(player);
+    if (typeof push === "function") {
+      try {
+        push(23103, { t2y3pe: t, s2u3b_type: subType, s2c3hedule: next });
+      } catch { /* ignore */ }
+    }
+  }
+  return { schedule: next, changed, subType };
+}
+
+/** 等级/官职变化后，批量刷新并推送对应 mapping 的战令进度（23103）。 */
+export function pushBattlePassMapping(player, mapping, idx, ctx, nowMs = Date.now()) {
+  if (!player || !idx || !idx.token || !idx.token.types) return false;
+  const target = num(mapping);
+  const pushFn = ctx && typeof ctx.send === "function"
+    ? (id, data) => ctx.send(id, data)
+    : BATTLE_PASS_PUSHERS.get(player);
+  let changed = false;
+  for (const [t, meta] of idx.token.types.entries()) {
+    if (!meta || num(meta.mapping) !== target) continue;
+    const res = refreshBattlePassBucket(player, t, idx, nowMs, pushFn);
+    if (res.changed) changed = true;
+  }
+  return changed;
+}
+
+/** battlePass 共享状态读取：按 t2y3pe 分桶；并动态同步玩家等级/官职/地下城进度。 */
+export function battlePassView(player, type, idx, nowMs = Date.now(), pushFn = null) {
+  const t = num(type);
+  const bp = ensureBattlePassRoot(player).byType[String(t)];
+  const meta = idx && idx.token && idx.token.types ? idx.token.types.get(t) : null;
+  const { schedule, subType } = refreshBattlePassBucket(player, t, idx, nowMs, pushFn);
   if (!bp || typeof bp !== "object") {
     return {
-      t2y3pe: num(type),
-      s2c3hedule: 0,
+      t2y3pe: t,
+      s2c3hedule: schedule,
       i2s3_charge: 0,
       n2o3rmal: [],
       c2h3arge: [],
@@ -664,13 +749,13 @@ export function battlePassView(player, type, idx) {
     return out;
   };
   return {
-    t2y3pe: num(type),
-    s2c3hedule: num(bp.s2c3hedule),
+    t2y3pe: t,
+    s2c3hedule: schedule,
     i2s3_charge: bp.i2s3_charge ? 1 : 0,
     n2o3rmal: norm(bp.n2o3rmal),
     c2h3arge: norm(bp.c2h3arge),
     e2n3d_time: num(bp.e2n3d_time),
-    s2u3b_type: num(bp.s2u3b_type, meta ? meta.subType : 1) || 1,
+    s2u3b_type: subType,
   };
 }
 

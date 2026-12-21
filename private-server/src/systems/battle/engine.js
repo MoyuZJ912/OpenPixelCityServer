@@ -302,10 +302,55 @@ function toStatEntry(u) {
   };
 }
 
-function getPlayerHeroes(player, config) {
+export function getLineupSlots(player, config, lineupType = 0) {
   const coreR = ensureCore(player, config);
-  const list = coreR?.core?.heroes?.list || [];
-  return list.slice(0, 6);
+  const list = Array.isArray(coreR?.core?.heroes?.list) ? coreR.core.heroes.list : [];
+  const byId = new Map();
+  for (const h of list) {
+    const id = toInt(h && h.i2d, 0);
+    if (id > 0) byId.set(id, h);
+  }
+  const t = toInt(lineupType, 0);
+  const saved = t > 0 ? player?.state?.battle?.lineups?.[String(t)] : null;
+  if (Array.isArray(saved) && saved.length > 0) {
+    const out = [];
+    const seen = new Set();
+    for (const slot of saved) {
+      const id = toInt(slot && slot.i2d, 0);
+      const pos = Math.max(1, Math.min(6, toInt(slot && slot.p2o3s, 0) || (out.length + 1)));
+      if (id <= 0 || seen.has(id) || !byId.has(id)) continue;
+      seen.add(id);
+      out.push({ p2o3s: pos, i2d: id, h2n3_id: toInt(slot && slot.h2n3_id, 0) });
+      if (out.length >= 6) break;
+    }
+    if (out.length > 0) {
+      out.sort((a, b) => a.p2o3s - b.p2o3s);
+      return out;
+    }
+  }
+  const out = [];
+  for (let i = 0; i < list.length && i < 6; i++) {
+    const id = toInt(list[i] && list[i].i2d, 0);
+    if (id > 0) out.push({ p2o3s: i + 1, i2d: id, h2n3_id: 0 });
+  }
+  return out;
+}
+
+export function resolveLineupEntries(player, config, lineupType = 0) {
+  const coreR = ensureCore(player, config);
+  const list = Array.isArray(coreR?.core?.heroes?.list) ? coreR.core.heroes.list : [];
+  const byId = new Map();
+  for (const h of list) {
+    const id = toInt(h && h.i2d, 0);
+    if (id > 0) byId.set(id, h);
+  }
+  return getLineupSlots(player, config, lineupType)
+    .map((slot) => ({ stand: slot.p2o3s, hero: byId.get(slot.i2d) }))
+    .filter((entry) => entry.hero);
+}
+
+function getPlayerHeroes(player, config, lineupType = 0) {
+  return resolveLineupEntries(player, config, lineupType).map((entry) => entry.hero);
 }
 
 function pickTargets(enemies, skillMeta, rand) {
@@ -341,11 +386,11 @@ export function simulateBattle(opts) {
   const { player, config } = opts;
   const maxRounds = Math.max(1, Math.min(30, toInt(opts.maxRounds, DEFAULT_MAX_ROUNDS)));
   const atkBonusPct = Number(opts.atkBonusPct || 0);
-  const rawAtk = Array.isArray(opts.atkHeroes) && opts.atkHeroes.length
-    ? opts.atkHeroes.slice(0, 6)
-    : getPlayerHeroes(player, config);
-  const atkUnits = rawAtk.length
-    ? rawAtk.map((h, i) => buildCombatUnitFromHero(h, 1, i + 1, config, atkBonusPct))
+  const atkEntries = Array.isArray(opts.atkHeroes) && opts.atkHeroes.length
+    ? opts.atkHeroes.slice(0, 6).map((hero, i) => ({ stand: i + 1, hero }))
+    : resolveLineupEntries(player, config, opts.lineupType);
+  const atkUnits = atkEntries.length
+    ? atkEntries.map((entry) => buildCombatUnitFromHero(entry.hero, 1, entry.stand, config, atkBonusPct))
     : buildEnemyUnitsFromFc(Math.max(500, toInt(player?.level, 1) * 500), config, { count: 1, name: player?.name || "魔王" }).map((u, i) => ({ ...u, id: i + 1, group: 1, mtype: 0 }));
 
   const rawAtkFc = atkUnits.reduce((s, u) => s + u.fc, 0);
@@ -365,9 +410,9 @@ export function simulateBattle(opts) {
   if (Array.isArray(opts.defHeroes) && opts.defHeroes.length) {
     defUnits = opts.defHeroes.slice(0, 6).map((h, i) => buildCombatUnitFromHero(h, 2, i + 1, config, 0));
   } else if (opts.defPlayer) {
-    const defList = getPlayerHeroes(opts.defPlayer, config);
+    const defList = resolveLineupEntries(opts.defPlayer, config, opts.defLineupType || (opts.battleType === 3 ? 4 : 0));
     defUnits = defList.length
-      ? defList.map((h, i) => buildCombatUnitFromHero(h, 2, i + 1, config, 0))
+      ? defList.map((e, i) => buildCombatUnitFromHero(e.hero, 2, e.stand || (i + 1), config, 0))
       : buildEnemyUnitsFromFc(Math.max(500, toInt(opts.defPlayer.level, 1) * 500), config, { count: 1, name: opts.defPlayer.name });
   } else {
     defUnits = buildEnemyUnitsFromFc(opts.enemyFc ?? 1000, config, {
@@ -442,6 +487,13 @@ export function simulateBattle(opts) {
       }
 
       if (hadStun) {
+        if (angerDelta !== 0) {
+          a2t3trs.push({
+            s2u3border: subOrder++,
+            t2a3gid: actor.id,
+            t2a3rattrs: [{ k2e3y: 4, v2a3l: i64(angerDelta) }],
+          });
+        }
         const actOrder = nextOrder++;
         a2c3ts.push({
           o2r3der: actOrder,
@@ -479,10 +531,16 @@ export function simulateBattle(opts) {
           wounded.hp = Math.min(wounded.maxHp, wounded.hp + heal);
           actor.healDone += heal;
           a2t3trs.push({
-            s2u3border: subOrder++,
+            s2u3border: 1,
             t2a3gid: wounded.id,
             t2a3rattrs: [
               { k2e3y: 5, v2a3l: i64(heal) },        // zhsgd.attrsEvt: 5(>0)=治疗并飘绿字
+            ],
+          });
+          a2t3trs.push({
+            s2u3border: subOrder++,
+            t2a3gid: wounded.id,
+            t2a3rattrs: [
               { k2e3y: 12, v2a3l: i64(wounded.hp) }, // zhsgd.attrsEvt: 12=同步当前血量
             ],
           });
@@ -528,7 +586,7 @@ export function simulateBattle(opts) {
                 rem -= take;
               }
             }
-            dmg = Math.max(1, dmg - absorbed);
+            dmg = Math.max(0, dmg - absorbed);
           }
           target.hp = Math.max(0, target.hp - dmg);
           actor.dmgDealt += dmg;
@@ -544,9 +602,12 @@ export function simulateBattle(opts) {
               { k2e3y: isCrit ? 3 : 2, v2a3l: i64(-dmg) },
             ],
           });
-          // s2u3border>=2 在受击结束后同步精确血量/护盾吸收（避免重复扣血）
+          // s2u3border>=2 在受击结束后同步精确血量与护盾值（k2e3y=61 更新盾条）
           const postAttrs = [];
-          if (absorbed > 0) postAttrs.push({ k2e3y: 45, v2a3l: i64(-absorbed) });
+          if (absorbed > 0) {
+            postAttrs.push({ k2e3y: 45, v2a3l: i64(-absorbed) });
+            postAttrs.push({ k2e3y: 61, v2a3l: i64(target.shield) });
+          }
           postAttrs.push({ k2e3y: 12, v2a3l: i64(target.hp) });
           a2t3trs.push({
             s2u3border: subOrder++,
@@ -685,7 +746,7 @@ export function simulateBattle(opts) {
       a2c3ts.push({
         o2r3der: actOrder,
         s2k3iid: i64(skillId),
-        t2y3pe: skillMeta.type > 0 ? skillMeta.type : (castUlt ? 2 : 1),
+        t2y3pe: 1, // zhsgd.actInfo.t2y3pe 是攻击动作类型 atkTp（1=正常释放，2/3=连击追击，4/5=反击）
         u2n3ittp: 1,
         a2t3kid: actor.id,
         s2k3iorder: 1,

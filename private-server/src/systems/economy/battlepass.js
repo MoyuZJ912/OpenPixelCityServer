@@ -4,7 +4,7 @@
 //       n2o3rmal, c2h3arge, e2n3d_time, s2u3b_type } } }
 // 旧存档的单对象由 ensureBattlePassRoot 迁移。23100 由 battle/pass.js 读同一根对象。
 import { getEconomy, safeInt, parseGoods, grantItems, isObject } from "./state.js";
-import { ensureBattlePassRoot } from "../battle/common.js";
+import { ensureBattlePassRoot, configIndex, computeBattlePassSchedule } from "../battle/common.js";
 import { ensureCore } from "../core/state.js";
 import { captureBag, pushBagDiff, pushPlayerInfo, baseIdsOf } from "./recruit-common.js";
 
@@ -80,24 +80,28 @@ function idList(list) {
 
 /**
  * 计算/刷新进度 s2c3hedule：
- * - 战令(sub_type=1)：由 battle 的 16802 推进，不改。
- * - 成长基金(sub_type=2, mapping=1)：进度=角色等级。
- * - 特惠/豪华基金(sub_type=2, mapping=2)：进度=购买后天数（1..配置天数）。
+ * - mapping 1 (301..305 成长基金): 角色等级 player.level
+ * - mapping 2 (401/501 特惠/豪华基金): 购买后天数（1..配置天数）
+ * - mapping 3 (601..605 名门/望族/世爵/君权/王统战令): 官职/领地等级 officer.level
+ * - mapping 101/102 (101..108/201 地下城战令): 由 16802 的 advanceBattlePass 推进
  */
 function refreshProgress(player, api, type, bucket, conf, nowMs, ctx) {
-  if (!isObject(conf) || safeInt(conf.s2u3b_type, 1) !== 2) return bucket.s2c3hedule;
-  const mapping = safeInt(conf.m2a3pping, 0);
-  let progress = safeInt(bucket.s2c3hedule, 0);
-  if (mapping === 1) {
-    progress = Math.max(1, safeInt(player.level, 1));
-  } else if (mapping === 2) {
-    const purchaseAt = safeInt(bucket.purchaseAt, 0);
-    if (purchaseAt > 0) {
-      const elapsed = Math.floor(Number(nowMs) / 1000 - purchaseAt) + 1;
-      const maxDay = Math.max(1, safeInt(conf.d2a3y, 30) || 30);
-      progress = Math.max(0, Math.min(maxDay, elapsed));
-    } else {
-      progress = 0;
+  if (!isObject(conf)) return safeInt(bucket.s2c3hedule, 0);
+  const idx = configIndex(ctx && ctx.config);
+  let progress = computeBattlePassSchedule(player, type, idx, nowMs, bucket.s2c3hedule);
+  // 若测试环境未加载 t4o5ken_cfg 到 ctx.config，回退使用传入 conf
+  if (!idx.token.types.has(safeInt(type, 0))) {
+    const mapping = safeInt(conf.m2a3pping, 0);
+    if (mapping === 1) progress = Math.max(1, safeInt(player.level, 1));
+    else if (mapping === 2) {
+      const purchaseAt = safeInt(bucket.purchaseAt, 0);
+      if (purchaseAt > 0) {
+        const elapsed = Math.floor(Number(nowMs) / 1000 - purchaseAt) + 1;
+        const maxDay = Math.max(1, safeInt(conf.d2a3y, 30) || 30);
+        progress = Math.max(0, Math.min(maxDay, elapsed));
+      } else progress = 0;
+    } else if (mapping === 3) {
+      progress = Math.max(1, safeInt(player?.state?.economy?.officer?.level, 1));
     }
   }
   if (progress !== safeInt(bucket.s2c3hedule, 0)) {

@@ -13,6 +13,7 @@ import {
 } from "./state.js";
 
 const PATH = "systems/economy/mj.js";
+const VALID_MJ_BOX_IDS = new Set([20300003, 20300004, 20300006, 20300007]);
 
 function layerDefs(api) {
   const layers = api.secret()["3"] || {};
@@ -517,19 +518,22 @@ export function registerMj(dispatch, api) {
     if (!cur || cur.def.type !== 6) return { code: 0, msg: "当前没有宝箱事件" };
     const items = Array.isArray(ctx.data.items) ? ctx.data.items : [];
     if (!items.length) return { code: 0, msg: "缺少宝箱" };
+    const costs = [];
     let paid = 0;
     for (const it of items) {
       const id = safeInt(it && it.base_id, 0);
       const num = safeInt(it && it.num, 0);
-      if (id <= 0 || num <= 0) return { code: 0, msg: "参数错误" };
-      if (!payCosts(st.econ, [{ base_id: id, num }])) return { code: 0, msg: "宝箱数量不足" };
+      if (id <= 0 || num <= 0 || num > 1000) return { code: 0, msg: "参数错误" };
+      if (!VALID_MJ_BOX_IDS.has(id)) return { code: 0, msg: "无效的秘境宝箱道具" };
+      costs.push({ base_id: id, num });
       paid += num;
     }
-    const rewards = [];
-    for (let i = 0; i < paid; i++) {
-      rewards.push({ base_id: 20300001, num: 100 });
-      rewards.push({ base_id: 20110101, num: 50 });
-    }
+    if (paid > 1000) return { code: 0, msg: "单次开启数量过多" };
+    if (!payCosts(st.econ, costs)) return { code: 0, msg: "宝箱数量不足" };
+    const rewards = [
+      { base_id: 20300001, num: 100 * paid },
+      { base_id: 20110101, num: 50 * paid },
+    ];
     const got = grantItems(st.econ, rewards);
     const ls = layerState(st.mj, st.mj.layer);
     ls.kills[String(cur.def.type)] = safeInt(ls.kills[String(cur.def.type)], 0) + 1;
@@ -831,7 +835,7 @@ export function registerMj(dispatch, api) {
         gift_id: g.gift_id,
         limit: g.limit,
         charge_id: g.charge_id,
-        icon: g.icon,
+        icon: Math.max(-32768, Math.min(32767, safeInt(g.icon, 0))),
         name: g.name,
         loss: goodsOut(g.loss),
         goods: goodsOut(g.goods),

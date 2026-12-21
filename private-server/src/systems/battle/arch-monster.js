@@ -62,6 +62,7 @@ export default {
         enemyName: `魔兽${id}`,
         playId: replayId,
         battleType: ADM_MONS_BATTLE_TYPE,
+        lineupType: 54, // bc1eBzTp.admMons
       });
       const win = isGuideMon ? true : sim.win;
 

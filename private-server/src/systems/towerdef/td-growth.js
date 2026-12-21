@@ -426,9 +426,9 @@ export function registerTdGrowth(dispatch, protocol) {
             if (!it || getLockValueFromExattr(it.e2x3attr)) continue;
             if (!picked.includes(it)) picked.push(it);
           }
-          // 至少需要 1 组材料（按实际传入 uid 扣除；若只传单个或不足 5 个则按每 5 个或传入组消费，至少 1 个测试可走）
-          const consumeCount = picked.length >= 5 ? Math.floor(picked.length / 5) * 5 : (picked.length >= 1 ? picked.length : 0);
-          const outCount = picked.length >= 5 ? Math.floor(picked.length / 5) : (picked.length >= 1 ? 1 : 0);
+          // 严格 5 合 1，禁止单颗宝石 1:1 升阶漏洞
+          const consumeCount = Math.floor(picked.length / 5) * 5;
+          const outCount = Math.floor(picked.length / 5);
           if (consumeCount === 0 || outCount === 0) continue;
           for (let i = 0; i < consumeCount; i++) removeOneBagEntry(core, picked[i]);
           const nextCfg = getItemCfg(ctx.config, nextBaseId);

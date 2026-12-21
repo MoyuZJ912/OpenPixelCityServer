@@ -15,6 +15,7 @@ import {
   advanceBattlePass,
 } from "./common.js";
 import { simulateBattle, build30001Packet } from "./engine.js";
+import { grantItems } from "../ext-helpers.js";
 import { recordProgressionEvent } from "../progression.js";
 
 const PATH = "systems/battle/dungeon.js";
@@ -214,12 +215,14 @@ export default {
         enemyName: `地下城守军${guard}`,
         playId,
         battleType: 4, // bc1eBzZdTp.TowerFig3h2t
+        lineupType: 5, // bc1eBzTp.Tow3e2r
       });
       if (sim.win) {
         st.lastGuard = guard;
         if (tgtIdx > curIdx) st.guard = guard;
+        if (reward.length) grantItems(ctx, reward.map((r) => ({ id: num(r.b2a3se_id ?? r.id), num: num(r.n2u3m ?? r.num) })));
         recordWorldDungeonReport(ctx, type, guard, buildReportEntry(ctx, type, guard, sim));
-        advanceBattlePass(ctx.player, type, st.guard, idx);
+        advanceBattlePass(ctx.player, type, st.guard, idx, ctx);
         try {
           if (type === 101) recordProgressionEvent(ctx, 88, st.guard, { mode: "max" });
           else if (type >= 200) recordProgressionEvent(ctx, 92, 1);
@@ -251,6 +254,10 @@ export default {
         return { c2o3de: 0, m2s3g: "奖励已领取", d2u3n_id: i16(type), g2u3ard: guard };
       }
       st.reward.push(guard);
+      const rec = idx.daily.guards.get(guard);
+      if (rec && Array.isArray(rec.reward) && rec.reward.length) {
+        grantItems(ctx, rec.reward.map((r) => ({ id: num(r.b2a3se_id ?? r.id), num: num(r.n2u3m ?? r.num) })));
+      }
       persist(ctx);
       return { c2o3de: 1, m2s3g: "ok", d2u3n_id: i16(type), g2u3ard: guard };
     }, { status: "implemented", path: PATH, note: "领取地下城守关奖励，写 r2e3ward" });
@@ -296,6 +303,7 @@ export default {
     dispatch.register(16807, (ctx) => {
       const type = num(ctx.data.d2u3n_id);
       const st = ensureDungeon(ctx.player, type, ctx.serverNow);
+      if (st.isDaily) return { c2o3de: 0, m2s3g: "今日已领取", d2u3n_id: i16(type) };
       st.isDaily = 1;
       persist(ctx);
       return { c2o3de: 1, m2s3g: "ok", d2u3n_id: i16(type) };
@@ -316,8 +324,8 @@ export default {
       }
       const curIdx = guardIndex(ids, st.guard);
       const tgtIdx = guardIndex(ids, guard);
-      if (tgtIdx < 0 || tgtIdx > curIdx + 1) {
-        return { c2o3de: 0, m2s3g: "关卡未解锁", d2u3n_id: i16(type), f2r3ee_mop_num: i8(st.freeMop), g2o3ld_mop_num: i8(st.goldMop) };
+      if (curIdx < 0 || tgtIdx < 0 || tgtIdx > curIdx) {
+        return { c2o3de: 0, m2s3g: "只能扫荡已通关关卡", d2u3n_id: i16(type), f2r3ee_mop_num: i8(st.freeMop), g2o3ld_mop_num: i8(st.goldMop) };
       }
       const info = idx.daily.types.get(type);
       const totalFree = num(info?.free, 0);

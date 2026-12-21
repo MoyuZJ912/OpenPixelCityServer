@@ -17,6 +17,7 @@ import {
   dayKey,
 } from "./common.js";
 import { simulateBattle, build30001Packet, saveReplayToPlayer, playerLineupSnapshot } from "./engine.js";
+import { grantItems } from "../ext-helpers.js";
 import { recordProgressionEvent } from "../progression.js";
 import { fromInt64, readConfig } from "../core/state.js";
 
@@ -86,7 +87,7 @@ function loadRealOpponents(ctx, arenaState) {
     const fc = live ? playerPowerTotal(live, ctx.config) : Math.max(1000, lev * 1000);
     const defArena = live?.state?.battle?.arena;
     const point = num(defArena?.point, Math.max(0, num(arenaState.point, 1000)));
-    const officer = validOfficerId(ctx.config, live?.state?.core?.officer ?? snap.officer);
+    const officer = validOfficerId(ctx.config, live?.state?.economy?.officer?.level ?? live?.state?.core?.officer ?? snap.officer);
     out.push({
       i2n3dex: out.length,
       i2d: i64(pid),
@@ -131,7 +132,7 @@ function fullLog(entry, config) {
     a2t3k_show: [],
     a2t3k_officer: i8(validOfficerId(config, entry.atkOfficer)),
     d2e3f_is_robot: i8(entry.defIsRobot ?? 1),
-    d2e3f_id: i64(entry.defId),
+    d2e3f_id: typeof entry.defId === "string" && entry.defId.includes("~") ? entry.defId : i64(entry.defId),
     d2e3f_server_id: i16(entry.defServerId ?? 1),
     d2e3f_name: String(entry.defName ?? ""),
     d2e3f_lev: i16(entry.defLev ?? 1),
@@ -245,6 +246,7 @@ export default {
         enemyName: String(defPlayer?.name ?? enemy.n2a3me ?? ""),
         playId: recordId,
         battleType: 3, // bc1eBzZdTp.ArenaFig3h2t
+        lineupType: 3, // bc1eBzTp.Are3n2a
       });
       const win = sim.win ? 1 : 0;
       const loseDelta = Math.max(1, Math.floor(delta / 2));
@@ -306,14 +308,15 @@ export default {
         d2e3f_show: [],
       };
 
-      // 非跳过时先推 30001 启动回合动画，再推战况与结算；客户端 21609 后会重新请求 21600。
+      // 客户端跳过模式 bc1p21609r 先暂存结算到 bc1fzwarzjsf，再由 bc1p21602r 弹窗展示，因此必须先推 21609 再推 21602
       if (!a.isSkip) {
         ctx.send(30001, build30001Packet(sim, { battleType: sim.battleType }));
       }
-      ctx.send(21602, vsPayload);
+      const arenaReward = win ? [{ b2a3se_id: 1, n2u3m: 10 }] : [{ b2a3se_id: 1, n2u3m: 3 }];
+      grantItems(ctx, arenaReward.map((r) => ({ id: r.b2a3se_id, num: r.n2u3m })));
       ctx.send(21609, {
         r2e3sult: sim.resultCode,
-        r2e3ward: win ? [{ b2a3se_id: 1, n2u3m: 10 }] : [{ b2a3se_id: 1, n2u3m: 3 }],
+        r2e3ward: arenaReward,
         r2e3play_id: i64(sim.playId),
         b2a3ttle_type: sim.battleType,
         r2e3sult1: sim.resultCode,
@@ -322,8 +325,9 @@ export default {
         o2b3jects: sim.o2b3jects,
         p2_3stat: sim.p2_3stat,
       });
+      ctx.send(21602, vsPayload);
 
-      // 真实 PvP：更新防守方战报/积分/未读标记/回放，并通过 hub 实时推送 21602 + 21614
+      // 真实 PvP：更新防守方战报/积分/未读标记/回放，仅推送 21614 红点（避免误弹胜负框干扰防守方）
       if (defPlayer) {
         const defArena = ensureArena(defPlayer, idx, ctx.serverNow);
         defArena.point = Math.max(0, defOldPoint - pointChange);
@@ -334,7 +338,22 @@ export default {
         try { ctx.store?.savePlayer?.(defPlayer); } catch { /* ignore */ }
         const activeHub = ctx.hub || hub;
         if (activeHub && typeof activeHub.sendToPlayer === "function") {
-          activeHub.sendToPlayer(defPlayer.id, 21602, vsPayload);
+          activeHub.sendToPlayer(defPlayer.id, 21602, {
+            i2n3dex: i8(want),
+            i2s3_win: win ? 0 : 1,
+            a2t3k_id: i64(ctx.player.id),
+            a2t3k_server_id: logEntry.atkServerId,
+            a2t3k_name: String(ctx.player.name ?? ""),
+            a2t3k_point: i16(oldPoint),
+            a2t3k_point_change: i16(pointChange),
+            a2t3k_show: [],
+            d2e3f_id: i64(defPlayer.id),
+            d2e3f_server_id: i16(logEntry.defServerId),
+            d2e3f_name: String(logEntry.defName ?? ""),
+            d2e3f_point: i16(defOldPoint),
+            d2e3f_point_change: i16(-pointChange),
+            d2e3f_show: [],
+          });
           activeHub.sendToPlayer(defPlayer.id, 21614, { f2l3ag: 1 });
         }
       }
