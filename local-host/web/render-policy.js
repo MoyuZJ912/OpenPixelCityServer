@@ -38,9 +38,13 @@ export function resolveRenderPolicy({
   const real = Number(realDpr);
   const realValue = Number.isFinite(real) && real > 0 ? real : 1;
   const minDpr = parseRenderDpr(search);
-  const renderDpr = Math.max(realValue, minDpr);
   const width = Number(cssWidth) > 0 ? Number(cssWidth) : 0;
   const height = Number(cssHeight) > 0 ? Number(cssHeight) : 0;
+  let renderDpr = Math.max(realValue, minDpr);
+  const MAX_DIM = 4096;
+  if (width > 0 && height > 0 && Math.max(width * renderDpr, height * renderDpr) > MAX_DIM) {
+    renderDpr = Math.max(1, Math.min(renderDpr, MAX_DIM / Math.max(width, height)));
+  }
   return {
     realDpr: realValue,
     minDpr,

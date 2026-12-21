@@ -49,12 +49,25 @@ function normalizeValue(field, value) {
     return value.map((item) => normalizeFields(sub, item || {}));
   }
   if (field.type === "int64") {
-    if (typeof value === "string" && value.includes("~")) return value;
+    if (typeof value === "string") {
+      const s = value.trim();
+      if (s.includes("~")) return s;
+      if (/^[+-]?\d+$/.test(s)) {
+        try {
+          const b = BigInt(s);
+          return `${Number(b >> 32n)}~${Number(b & 0xffffffffn)}`;
+        } catch {
+          return "0~0";
+        }
+      }
+    }
+    if (typeof value === "bigint") {
+      return `${Number(value >> 32n)}~${Number(value & 0xffffffffn)}`;
+    }
     const n = Number(value || 0);
     if (!Number.isFinite(n)) return "0~0";
-    const lo = n >= 0 ? n % 4294967296 : (n >>> 0);
-    const hi = Math.trunc(n / 4294967296);
-    return `${hi}~${lo}`;
+    const b = BigInt(Math.trunc(n));
+    return `${Number(b >> 32n)}~${Number(b & 0xffffffffn)}`;
   }
   return value;
 }

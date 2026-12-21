@@ -20,6 +20,7 @@
 // 离线约束：不向外网发起任何请求；仅监听本机/（显式指定时的）局域网。
 
 import http from "node:http";
+import https from "node:https";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -103,33 +104,57 @@ function serveFile(req, res, file, size, kind) {
   };
   const range = req.headers.range;
   if (range && /^bytes=/.test(range)) {
-    const m = /^bytes=(\d*)-(\d*)$/.exec(range);
-    let start = m && m[1] !== "" ? Number(m[1]) : 0;
-    let end = m && m[2] !== "" ? Number(m[2]) : size - 1;
+    const m = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+    if (!m || (m[1] === "" && m[2] === "")) {
+      res.writeHead(416, { "Content-Range": `bytes */${size}`, ...CORS });
+      return res.end();
+    }
+    let start, end;
+    if (m[1] === "") {
+      const suffix = Number(m[2]);
+      if (!Number.isFinite(suffix) || suffix <= 0) {
+        res.writeHead(416, { "Content-Range": `bytes */${size}`, ...CORS });
+        return res.end();
+      }
+      start = Math.max(0, size - suffix);
+      end = size - 1;
+    } else {
+      start = Number(m[1]);
+      end = m[2] !== "" ? Number(m[2]) : size - 1;
+    }
     if (!Number.isFinite(start) || start < 0) start = 0;
     if (!Number.isFinite(end) || end >= size) end = size - 1;
-    if (start > end) {
+    if (start > end || start >= size) {
       res.writeHead(416, { "Content-Range": `bytes */${size}`, ...CORS });
       return res.end();
     }
     res.writeHead(206, { ...headers, "Content-Range": `bytes ${start}-${end}/${size}`, "Content-Length": end - start + 1 });
     if (req.method === "HEAD") return res.end();
-    return fs.createReadStream(file, { start, end }).pipe(res);
+    const rs = fs.createReadStream(file, { start, end });
+    rs.on("error", () => { try { res.destroy(); } catch {} });
+    return rs.pipe(res);
   }
   res.writeHead(200, { ...headers, "Content-Length": size });
   if (req.method === "HEAD") return res.end();
-  fs.createReadStream(file).pipe(res);
+  const rs = fs.createReadStream(file);
+  rs.on("error", () => { try { res.destroy(); } catch {} });
+  rs.pipe(res);
 }
 
 // settings.ad377.json 服务时改写：把 CDN 静态根指向本机，原文件不动
 function servePatchedSettings(req, res, file) {
   let text = fs.readFileSync(file, "utf8");
-  const origin = `http://${req.headers.host || `127.0.0.1:${PORT}`}`;
+  const proto = String(req.headers["x-forwarded-proto"] || "http").split(",")[0].trim() || "http";
+  const origin = `${proto}://${req.headers.host || `127.0.0.1:${PORT}`}`;
   try {
     const obj = JSON.parse(text);
     obj.server = `${origin}/formal/bilibili/`;
     text = JSON.stringify(obj);
   } catch {}
+  if (req.method === "HEAD") {
+    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Content-Length": Buffer.byteLength(text), "Cache-Control": "no-store", ...CORS });
+    return res.end();
+  }
   send(res, 200, text, "application/json; charset=utf-8", { "Cache-Control": "no-store" });
 }
 
@@ -212,17 +237,20 @@ function proxyToBackend(req, res, targetPath) {
     };
     delete headers["accept-encoding"];
     delete headers.connection;
-    const preq = http.request(
-      { hostname: url.hostname, port: url.port || 80, path: url.pathname + url.search, method: req.method, headers, timeout: 8000 },
+    const isHttps = url.protocol === "https:";
+    const mod = isHttps ? https : http;
+    const preq = mod.request(
+      { hostname: url.hostname, port: url.port || (isHttps ? 443 : 80), path: url.pathname + url.search, method: req.method, headers, timeout: 8000 },
       (pres) => {
+        pres.on("error", () => { try { res.end(); } catch {} done(false); });
         const h = { ...pres.headers, ...CORS };
         delete h["transfer-encoding"];
-        // 保留后端 content-length 或重新写
         res.writeHead(pres.statusCode || 502, h);
         pres.pipe(res);
         pres.on("end", () => done(true));
       }
     );
+    req.on("aborted", () => { try { preq.destroy(); } catch {} done(false); });
     preq.on("timeout", () => { preq.destroy(new Error("backend timeout")); });
     preq.on("error", (e) => {
       if (res.headersSent) { try { res.end(); } catch {} }
@@ -255,9 +283,17 @@ function resolveFormal(rel) {
     return { root: path.join(XK_ROOT, "server_root"), rel: "xkbilibilicode.jpg" };
   }
   if (clean.startsWith("/formal/")) {
-    // external/<host>/formal/...
+    // 兼容 external/<host>/formal/<first>/...（如 external/cdn-dhxk.akbing.com/formal/newwxxk/xkclubimg.png）
     const rest = clean.slice("/formal/".length);
     const first = rest.split("/")[0];
+    const direct = path.join(XK_ROOT, "external", first, "formal", rest.slice(first.length + 1));
+    if (fs.existsSync(direct)) {
+      return { root: path.join(XK_ROOT, "external"), rel: `${first}/formal/${rest.slice(first.length + 1)}` };
+    }
+    const cdnFallback = path.join(XK_ROOT, "external", "cdn-dhxk.akbing.com", "formal", rest);
+    if (fs.existsSync(cdnFallback)) {
+      return { root: path.join(XK_ROOT, "external", "cdn-dhxk.akbing.com", "formal"), rel: rest };
+    }
     return { root: path.join(XK_ROOT, "external"), rel: `${first}/formal/${rest.slice(first.length + 1)}` };
   }
   return null;
@@ -273,33 +309,48 @@ const server = http.createServer(async (req, res) => {
     }
     log(`${req.method} ${req.url}`);
 
-    // 本地调试命令通道（一次性读取 local-host/logs/cmd.js 交给页面 eval；仅本机写文件）
+    // 本地调试命令通道：仅允许显式开启 XK_ENABLE_CMD=1 且本机 loopback 请求
     if (pathname === "/__cmd" && req.method === "GET") {
-      try {
-        if (fs.existsSync(BROWSER_CMD)) {
-          const code = fs.readFileSync(BROWSER_CMD, "utf8");
-          fs.unlinkSync(BROWSER_CMD);
-          res.writeHead(200, { ...CORS, "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store" });
-          res.end(code);
-          return;
-        }
-      } catch {}
-      res.writeHead(204, { ...CORS, "Cache-Control": "no-store" });
+      const ip = String(req.socket?.remoteAddress || "");
+      const isLoop = ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1";
+      if (process.env.XK_ENABLE_CMD === "1" && isLoop) {
+        try {
+          if (fs.existsSync(BROWSER_CMD)) {
+            const code = fs.readFileSync(BROWSER_CMD, "utf8");
+            fs.unlinkSync(BROWSER_CMD);
+            res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store" });
+            res.end(code);
+            return;
+          }
+        } catch {}
+      }
+      res.writeHead(204, { "Cache-Control": "no-store" });
       res.end();
       return;
     }
 
-    // 浏览器日志桥（preload 的 console/异常/诊断上报；只写本地文件，不对外）
+    // 浏览器日志桥（preload 的 console/异常/诊断上报；限制请求体避免 OOM）
     if (pathname === "/__log" && req.method === "POST") {
-      let body = "";
-      req.on("data", (c) => { body += c; if (body.length > 200000) body = body.slice(0, 200000); });
+      const chunks = [];
+      let total = 0;
+      let truncated = false;
+      req.on("data", (c) => {
+        if (truncated) return;
+        total += c.length;
+        if (total > 200000) { truncated = true; req.destroy(); return; }
+        chunks.push(c);
+      });
       req.on("end", () => {
-        try {
-          fs.mkdirSync(path.dirname(BROWSER_LOG), { recursive: true });
-          fs.appendFileSync(BROWSER_LOG, new Date().toISOString() + " " + body + "\n");
-        } catch {}
-        res.writeHead(204, { ...CORS, "Access-Control-Allow-Headers": "*" });
-        res.end();
+        if (!truncated) {
+          try {
+            fs.mkdirSync(path.dirname(BROWSER_LOG), { recursive: true });
+            fs.appendFileSync(BROWSER_LOG, new Date().toISOString() + " " + Buffer.concat(chunks).toString("utf8") + "\n");
+          } catch {}
+        }
+        if (!res.headersSent) {
+          res.writeHead(204, { ...CORS, "Access-Control-Allow-Headers": "*" });
+          res.end();
+        }
       });
       return;
     }

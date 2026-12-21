@@ -14,6 +14,11 @@ import {
   addBagItem,
   bagCount,
   removeBagByBase,
+  bagTypeForBase,
+  bagItemView,
+  applyPlayerLevelUp,
+  pushPlayerLevelUp,
+  pushRewardTip,
 } from "./core/state.js";
 
 const TZ_OFFSET_MS = 8 * 60 * 60 * 1000;
@@ -55,11 +60,30 @@ export function clampInt(v, min, max) {
 }
 
 export function toInt64Str(v) {
-  if (typeof v === "string" && v.includes("~")) return v;
+  if (typeof v === "string") {
+    const s = v.trim();
+    if (s.includes("~")) return s;
+    if (/^[+-]?\d+$/.test(s)) {
+      try {
+        const b = BigInt(s);
+        const lo = Number(b & 0xffffffffn);
+        const hi = Number(b >> 32n);
+        return `${hi}~${lo}`;
+      } catch {
+        return "0~0";
+      }
+    }
+  }
+  if (typeof v === "bigint") {
+    const lo = Number(v & 0xffffffffn);
+    const hi = Number(v >> 32n);
+    return `${hi}~${lo}`;
+  }
   const n = toNum(v, 0);
   if (!Number.isFinite(n)) return "0~0";
-  const hi = Math.trunc(n / 4294967296);
-  const lo = ((n % 4294967296) + 4294967296) % 4294967296;
+  const b = BigInt(Math.trunc(n));
+  const lo = Number(b & 0xffffffffn);
+  const hi = Number(b >> 32n);
   return `${hi}~${lo}`;
 }
 
@@ -222,10 +246,71 @@ export function parseGoodsStr(input) {
   return out;
 }
 
-export function grantItems(ctx, list) {
+export function snapshotBag(core) {
+  const snap = new Map();
+  const items = Array.isArray(core?.bag?.items) ? core.bag.items : [];
+  for (const it of items) {
+    if (!it) continue;
+    snap.set(toNum(it.i2d, 0), {
+      i2d: toNum(it.i2d, 0),
+      b2a3se_id: toNum(it.b2a3se_id, 0),
+      n2u3m: toNum(it.n2u3m, 0),
+    });
+  }
+  return snap;
+}
+
+export function pushBagDiff(ctx, beforeSnap, core) {
+  if (!ctx || typeof ctx.send !== "function" || !(beforeSnap instanceof Map)) return;
+  const items = Array.isArray(core?.bag?.items) ? core.bag.items : [];
+  const afterIds = new Set();
+  const changedByType = new Map();
+  const removedByType = new Map();
+  for (const it of items) {
+    if (!it) continue;
+    const uid = toNum(it.i2d, 0);
+    afterIds.add(uid);
+    const prev = beforeSnap.get(uid);
+    if (!prev || prev.n2u3m !== toNum(it.n2u3m, 0) || prev.b2a3se_id !== toNum(it.b2a3se_id, 0)) {
+      const t = bagTypeForBase(toNum(it.b2a3se_id, 0), ctx.config);
+      if (!changedByType.has(t)) changedByType.set(t, []);
+      changedByType.get(t).push(bagItemView(it));
+    }
+  }
+  for (const [uid, prev] of beforeSnap) {
+    if (!afterIds.has(uid)) {
+      const t = bagTypeForBase(prev.b2a3se_id, ctx.config);
+      if (!removedByType.has(t)) removedByType.set(t, []);
+      removedByType.get(t).push({ i2d: uid, b2a3se_id: prev.b2a3se_id });
+    }
+  }
+  try {
+    for (const [t, list] of removedByType) ctx.send(11304, { t2y3pe: t, l2i3st: list });
+    for (const [t, list] of changedByType) ctx.send(11303, { t2y3pe: t, l2i3st: list });
+  } catch { /* ignore */ }
+}
+
+let _cachedPlayerInfo = null;
+async function loadPlayerInfoFn() {
+  if (!_cachedPlayerInfo) {
+    try {
+      const mod = await import("./core/player.js");
+      _cachedPlayerInfo = mod.playerInfo;
+    } catch {
+      _cachedPlayerInfo = () => null;
+    }
+  }
+  return _cachedPlayerInfo;
+}
+
+export function grantItems(ctx, list, opts = {}) {
   if (!ctx?.player || !Array.isArray(list) || list.length === 0) return [];
   const { core } = ensureCore(ctx.player, ctx.config);
+  const before = opts.sync === false ? null : snapshotBag(core);
   const granted = [];
+  let currencyDirty = false;
+  let bagDirty = false;
+  let expGranted = false;
   for (const item of list) {
     const id = toNum(item?.id ?? item?.base_id ?? item?.b2a3se_id ?? 0);
     const num = toNum(item?.num ?? item?.n2u3m ?? 0);
@@ -233,21 +318,54 @@ export function grantItems(ctx, list) {
     const cname = currencyName(id);
     if (cname) {
       addCurrency(core, cname, num);
+      currencyDirty = true;
+      if (id === 4) expGranted = true;
     } else {
-      addBagItem(core, id, num, ctx.config);
+      addBagItem(core, id, num, ctx.config, { allowOverflow: true });
+      bagDirty = true;
     }
     granted.push({ id, num });
+  }
+  if (granted.length === 0) return granted;
+  let lvResult = null;
+  if (expGranted) {
+    lvResult = applyPlayerLevelUp(ctx.player, core, ctx.config);
+  }
+  if (opts.sync !== false && typeof ctx.send === "function") {
+    if (bagDirty && before) pushBagDiff(ctx, before, core);
+    if (opts.tip) pushRewardTip(ctx, granted, opts.tipType || 1);
+    if (currencyDirty && _cachedPlayerInfo) {
+      try {
+        const view = _cachedPlayerInfo(ctx);
+        if (view) ctx.send(11101, view);
+      } catch { /* ignore */ }
+    }
+    if (lvResult) pushPlayerLevelUp(ctx, lvResult);
   }
   return granted;
 }
 
-export function canAffordItems(ctx, list) {
-  if (!ctx?.player || !Array.isArray(list) || list.length === 0) return true;
-  const { core } = ensureCore(ctx.player, ctx.config);
+// Preload playerInfo sync hook cleanly so sync grantItems/spendItems can push 11101 without await
+loadPlayerInfoFn();
+
+export function aggregateItemCosts(list) {
+  const totals = new Map();
+  if (!Array.isArray(list)) return totals;
   for (const item of list) {
     const id = toNum(item?.id ?? item?.base_id ?? item?.b2a3se_id ?? 0);
     const num = toNum(item?.num ?? item?.n2u3m ?? 0);
     if (id <= 0 || num <= 0) continue;
+    totals.set(id, (totals.get(id) || 0) + num);
+  }
+  return totals;
+}
+
+export function canAffordItems(ctx, list) {
+  if (!ctx?.player || !Array.isArray(list) || list.length === 0) return true;
+  const totals = aggregateItemCosts(list);
+  if (totals.size === 0) return true;
+  const { core } = ensureCore(ctx.player, ctx.config);
+  for (const [id, num] of totals) {
     const cname = currencyName(id);
     if (cname) {
       if (getCurrency(core, cname) < num) return false;
@@ -258,17 +376,40 @@ export function canAffordItems(ctx, list) {
   return true;
 }
 
-export function spendItems(ctx, list) {
-  if (!canAffordItems(ctx, list)) return false;
-  if (!ctx?.player || !Array.isArray(list) || list.length === 0) return true;
+export function spendItems(ctx, list, opts = {}) {
+  const totals = aggregateItemCosts(list);
+  if (totals.size === 0) return true;
+  if (!ctx?.player) return true;
   const { core } = ensureCore(ctx.player, ctx.config);
-  for (const item of list) {
-    const id = toNum(item?.id ?? item?.base_id ?? item?.b2a3se_id ?? 0);
-    const num = toNum(item?.num ?? item?.n2u3m ?? 0);
-    if (id <= 0 || num <= 0) continue;
+  for (const [id, num] of totals) {
     const cname = currencyName(id);
-    if (cname) consumeCurrency(core, cname, num);
-    else removeBagByBase(core, id, num);
+    if (cname) {
+      if (getCurrency(core, cname) < num) return false;
+    } else if (bagCount(core, id) < num) {
+      return false;
+    }
+  }
+  const before = opts.sync === false ? null : snapshotBag(core);
+  let currencyDirty = false;
+  let bagDirty = false;
+  for (const [id, num] of totals) {
+    const cname = currencyName(id);
+    if (cname) {
+      if (!consumeCurrency(core, cname, num)) return false;
+      currencyDirty = true;
+    } else {
+      if (!removeBagByBase(core, id, num)) return false;
+      bagDirty = true;
+    }
+  }
+  if (opts.sync !== false && typeof ctx.send === "function") {
+    if (bagDirty && before) pushBagDiff(ctx, before, core);
+    if (currencyDirty && _cachedPlayerInfo) {
+      try {
+        const view = _cachedPlayerInfo(ctx);
+        if (view) ctx.send(11101, view);
+      } catch { /* ignore */ }
+    }
   }
   return true;
 }
@@ -277,12 +418,13 @@ export function safePlayerBrief(player) {
   if (!player) return { id: 0, name: "匿名", sex: 1, level: 1, exp: 0, fc: 1000, guildId: 0, guildName: "" };
   const social = player.state?.social || {};
   const fc = toNum(player.state?.core?.f2c, 0) || Math.max(1000, toNum(player.level, 1) * 1000);
+  const exp = toNum(player.state?.core?.currency?.e2x3p ?? player.exp, 0);
   return {
     id: toNum(player.id, 0),
     name: typeof player.name === "string" && player.name ? player.name : `玩家${player.id}`,
     sex: clampInt(player.sex, 0, 255),
     level: clampInt(player.level, 1, 65535),
-    exp: toNum(player.exp, 0),
+    exp,
     fc,
     guildId: toNum(social.guildId, 0),
     guildName: typeof social.guildName === "string" ? social.guildName : "",

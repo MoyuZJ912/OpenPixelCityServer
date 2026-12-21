@@ -731,16 +731,26 @@ export const ADMIN_HTML = `<!doctype html>
     $("editUserForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const gmRaw = $("edAllowGm").value;
-      const payload = {
-        name: $("edName").value.trim(),
-        level: Number($("edLevel").value),
-        diamond: Number($("edDiamond").value),
-        coin: Number($("edCoin").value),
-        allowGm: gmRaw === "null" ? null : gmRaw === "true",
-        banned: $("edBanned").checked,
-      };
+      const allowGmVal = gmRaw === "null" ? null : gmRaw === "true";
+      const origGmVal = user.allowGm === undefined ? null : user.allowGm;
+      const payload = {};
+      const nextName = $("edName").value.trim();
+      const nextLevel = Number($("edLevel").value);
+      const nextDiamond = Number($("edDiamond").value);
+      const nextCoin = Number($("edCoin").value);
+      const nextBanned = $("edBanned").checked;
+      if (nextName !== String(user.name || "")) payload.name = nextName;
+      if (nextLevel !== Number(user.level || 1)) payload.level = nextLevel;
+      if (nextDiamond !== Number(user.diamond || 0)) payload.diamond = nextDiamond;
+      if (nextCoin !== Number(user.coin || 0)) payload.coin = nextCoin;
+      if (allowGmVal !== origGmVal) payload.allowGm = allowGmVal;
+      if (nextBanned !== Boolean(user.banned)) payload.banned = nextBanned;
       const np = $("edNewPassword").value;
       if (np) payload.newPassword = np;
+      if (Object.keys(payload).length === 0) {
+        toast("未修改任何字段", "ok");
+        return;
+      }
       try {
         const res = await api("/api/users/" + encodeURIComponent(user.playerId), { method: "PATCH", body: payload });
         toast("已保存修改" + (res.kicked ? "，并已踢下线" : ""), "ok");

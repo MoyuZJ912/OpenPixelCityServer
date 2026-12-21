@@ -67,9 +67,9 @@
     const candidates = [];
     if (/\.(js|json)$/i.test(p)) candidates.push(p);
     else {
-      candidates.push(p);
       candidates.push(p + '.js');
       candidates.push(p + '/index.js');
+      candidates.push(p);
     }
     for (const c of candidates) {
       const r = fetchSync(c);
@@ -121,9 +121,11 @@
       if (skipSplash() && (p === 'first-screen' || p === 'first-screen.js')) return firstScreenStub();
       if (cache.has(p)) return cache.get(p).exports;
       // 未带扩展名时，cache 里可能按补全后的路径存着
-      const ext = /.js$/i.test(p) ? null : p + '.js';
+      const ext = /\.js$/i.test(p) ? null : p + '.js';
       if (ext && isMockSdk(ext)) return mockSdkModule();
       if (ext && cache.has(ext)) return cache.get(ext).exports;
+      const idx = p + '/index.js';
+      if (cache.has(idx)) return cache.get(idx).exports;
       const found = locate(p);
       if (found.path !== p && cache.has(found.path)) return cache.get(found.path).exports;
       return evaluate(found.path, found.text);

@@ -367,7 +367,13 @@ function conditionTrue(ctx, key, rawValue, currentTask) {
 function guideEligible(ctx, row, currentTask) {
   const cond = row && row.c2o3nditions;
   if (!cond || typeof cond !== "object" || Array.isArray(cond)) return true;
+  const hasLevelRange = Object.prototype.hasOwnProperty.call(cond, "l2e3v") && String(cond.l2e3v ?? "") === "";
   for (const [key, value] of Object.entries(cond)) {
+    if (hasLevelRange && /^\d+$/.test(key)) {
+      const minLv = int(key, 0);
+      if (int(ctx.player?.level, 1) < minLv) return false;
+      continue;
+    }
     if (!conditionTrue(ctx, key, value, currentTask)) return false;
   }
   return true;

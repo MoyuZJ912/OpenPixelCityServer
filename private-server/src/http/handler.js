@@ -76,6 +76,11 @@ function md5Hex(text) {
   return crypto.createHash("md5").update(text, "utf8").digest("hex");
 }
 
+function isLoopbackReq(req) {
+  const ip = String(req?.socket?.remoteAddress || "");
+  return ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1";
+}
+
 function applyCors(res, allowAuthHeaders = false) {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
@@ -332,8 +337,17 @@ export function createHttpHandler({
   void config;
   void dispatch;
 
+  function hasInternalAuth(req) {
+    if (!internalSecretStr) return isLoopbackReq(req);
+    const hdr = String(req.headers?.["x-internal-token"] || "").trim();
+    return Boolean(hdr) && timingSafeStringEqual(hdr, internalSecretStr);
+  }
+
   async function handleRegisterAccount(req, res) {
     if (req.method !== "POST") return sendMethodNotAllowed(req, res, "POST, OPTIONS");
+    if (!isLoopbackReq(req) && (authMode === "token" || !hasInternalAuth(req))) {
+      return sendJson(req, res, 403, { ok: false, error: "forbidden" });
+    }
     if (!store || typeof store.getOrCreateAccount !== "function") {
       return sendJson(req, res, 503, { ok: false, error: "store unavailable" });
     }
@@ -370,6 +384,9 @@ export function createHttpHandler({
 
   async function handleDeleteAccount(req, res, uidParam) {
     if (req.method !== "DELETE") return sendMethodNotAllowed(req, res, "DELETE, OPTIONS");
+    if (!isLoopbackReq(req) && !hasInternalAuth(req)) {
+      return sendJson(req, res, 403, { ok: false, error: "forbidden" });
+    }
     const uid = String(uidParam ?? "").trim();
     if (!/^\d+$/.test(uid)) {
       return sendJson(req, res, 400, { ok: false, error: "invalid uid" });
@@ -464,10 +481,10 @@ export function createHttpHandler({
 
   function clientWsHost(req) {
     // 通过 local-host 代理访问时，/api/serversV15 会带 x-forwarded-host（浏览器看到的 host:port）；
-    // 用它作为 WS 主机名，手机/局域网设备才能连回同一台主机的 WS 端口。
-    const fh = String((req.headers && (req.headers["x-forwarded-host"] || req.headers["x-real-host"])) || "");
+    // 直连 private-server 时回退到 req.headers.host，最后才是 127.0.0.1。
+    const fh = String((req.headers && (req.headers["x-forwarded-host"] || req.headers["x-real-host"] || req.headers.host)) || "");
     if (fh) {
-      try { const u = new URL("http://" + fh); if (u.hostname) return u.hostname; } catch {}
+      try { const u = new URL("http://" + fh.split(",")[0].trim()); if (u.hostname) return u.hostname; } catch {}
       const first = fh.split(",")[0].trim();
       if (first) return first.replace(/:\d+$/, "");
     }
@@ -518,12 +535,14 @@ export function createHttpHandler({
       const ds = configuredServers.map((entry) => renderServerEntry(req, entry));
       const ms = {};
       for (const entry of ds) {
-        ms[entry.pf] = (ms[entry.pf] || 0) + 1;
+        const sid = Number(entry.sid) || 1;
+        ms[entry.pf] = Math.max(ms[entry.pf] || 0, sid);
       }
       return sendJson(req, res, 200, {
         data: {
           pld: [],
-          wss: ds.some((entry) => entry.isWss),
+          // 只有全部节点均为 wss 时才置顶层 wss，避免混合集群中普通 ws 节点被强转 wss://
+          wss: ds.length > 0 && ds.every((entry) => entry.isWss),
           wh: 0,
           ms,
           ds,
@@ -667,7 +686,8 @@ export function createHttpHandler({
     }
     const verified = authService.verifyToken(match[1].trim());
     if (!verified.ok) {
-      return sendJson(req, res, 401, { ok: false, error: verified.reason || "invalid token" });
+      const code = verified.reason === "account_banned" ? 403 : 401;
+      return sendJson(req, res, code, { ok: false, error: verified.reason || "invalid token" });
     }
     if (store && typeof store.getAccount === "function") {
       const acc = store.getAccount(verified.uid);
@@ -704,7 +724,8 @@ export function createHttpHandler({
     }
     const verified = authService.verifyToken(body.token.trim());
     if (!verified.ok) {
-      return sendJson(req, res, 401, { ok: false, reason: verified.reason || "invalid_token" });
+      const code = verified.reason === "account_banned" ? 403 : 401;
+      return sendJson(req, res, code, { ok: false, reason: verified.reason || "invalid_token" });
     }
     if (store && typeof store.getAccount === "function") {
       const acc = store.getAccount(verified.uid);

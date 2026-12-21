@@ -258,7 +258,7 @@ export function createStore(options = {}) {
     };
     let text;
     try {
-      text = `${JSON.stringify(payload, null, 2)}\n`;
+      text = JSON.stringify(payload);
     } catch (e) {
       throw storageError(
         "STORE_SERIALIZE_FAILED",
@@ -363,8 +363,20 @@ export function createStore(options = {}) {
     }
   }
 
+  function cleanupStaleTmpFiles() {
+    try {
+      const prefix = `.${path.basename(file)}.`;
+      for (const name of fs.readdirSync(dataDirAbs)) {
+        if (name.startsWith(prefix) && name.endsWith(".tmp")) {
+          try { fs.unlinkSync(path.join(dataDirAbs, name)); } catch {}
+        }
+      }
+    } catch {}
+  }
+
   function load() {
     fs.mkdirSync(dataDirAbs, { recursive: true });
+    cleanupStaleTmpFiles();
     let text;
     try {
       text = fs.readFileSync(file, "utf8");
@@ -470,7 +482,9 @@ export function createStore(options = {}) {
       acc = input;
       accounts.set(uid, acc);
     } else if (acc !== input) {
-      Object.assign(acc, input);
+      for (const [k, v] of Object.entries(input)) {
+        if (!BAD_KEYS.has(k)) acc[k] = v;
+      }
     }
     applyAccountDefaults(acc, uid, now);
     syncAccountPlayers(acc);
@@ -560,7 +574,11 @@ export function createStore(options = {}) {
     let target;
     if (existing) {
       target = existing;
-      if (target !== input) Object.assign(target, input);
+      if (target !== input) {
+        for (const [k, v] of Object.entries(input)) {
+          if (!BAD_KEYS.has(k)) target[k] = v;
+        }
+      }
     } else {
       target = input;
     }

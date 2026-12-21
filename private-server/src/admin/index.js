@@ -24,6 +24,8 @@ import {
   bagCount,
   addHeroByBase,
   heroPower,
+  applyPlayerLevelUp,
+  pushPlayerLevelUp,
   readConfig,
 } from "../systems/core/state.js";
 import { playerInfo } from "../systems/core/player.js";
@@ -441,7 +443,7 @@ function projectUserDetail(account, player, hub, config, runtimeSettings) {
   const bagItems = Array.isArray(core?.bag?.items) ? core.bag.items : [];
   const bagTotalNum = bagItems.reduce((sum, it) => sum + Math.max(0, toInt(it?.n2u3m, 0)), 0);
 
-  const cityState = player?.state?.city;
+  const cityState = player?.state?.battle?.city || player?.state?.city;
   const buildings = Array.isArray(cityState?.buildings) ? cityState.buildings : [];
   const officerLv = Math.max(1, toInt(player?.state?.economy?.officer?.level, 1));
   const now = Math.floor(Date.now() / 1000);
@@ -450,7 +452,7 @@ function projectUserDetail(account, player, hub, config, runtimeSettings) {
   let buildingProsperity = 0;
   for (const b of buildings) {
     const st = toInt(b?.state, 0);
-    const endAt = toInt(b?.endTime ?? b?.endAt, 0);
+    const endAt = toInt(b?.finish_tick ?? b?.endTime ?? b?.endAt, 0);
     if (st === 2 || st === 4 || st === 6) {
       if (!endAt || endAt > now) workingCount++;
     } else if (st === 1) {
@@ -1005,7 +1007,7 @@ export async function startAdminServer({
           player.name = updates.name;
           playerDirty = true;
         }
-        if (updates.level !== undefined) {
+        if (updates.level !== undefined && updates.level !== player.level) {
           player.level = updates.level;
           core.currency.e2x3p = 0;
           taskChanged = refreshMainTaskDerived({ player, account, config, store }, { save: false });
@@ -1101,9 +1103,25 @@ export async function startAdminServer({
             const total = Math.min(MAX_CURRENCY_TOTAL, prev + count);
             const added = total - prev;
             core.currency[key] = total;
+            if (id === 13) {
+              core.vipExp = Math.max(0, toInt(core.vipExp, 0) + added);
+            }
+            let lvResult = null;
+            if (id === 4 && added > 0) {
+              lvResult = applyPlayerLevelUp(player, core, config);
+            }
             store.savePlayer(player);
             if (typeof store.flush === "function") store.flush();
             pushPlayerInfoLive(hub, player, account, config, store);
+            if (lvResult) {
+              pushPlayerLevelUp({
+                send: (pid, obj) => {
+                  if (hub && typeof hub.sendToPlayer === "function" && (!hub.isOnline || hub.isOnline(player.id))) {
+                    hub.sendToPlayer(player.id, pid, obj);
+                  }
+                },
+              }, lvResult);
+            }
             return sendJson(res, 200, {
               ok: true,
               granted: { type: "currency", id, name, added, total },

@@ -304,6 +304,16 @@ export function createAuthService({
     if (nowSec >= payload.exp) {
       return { ok: false, reason: "expired" };
     }
+    if (typeof store?.getAccount === "function") {
+      const acc = store.getAccount(payload.uid);
+      if (acc && acc.banned === true) {
+        return { ok: false, reason: "account_banned" };
+      }
+      const pwUpdatedMs = Number(acc?.auth?.updatedAt || 0);
+      if (pwUpdatedMs > 0 && typeof payload.iat === "number" && payload.iat * 1000 < pwUpdatedMs - 1000) {
+        return { ok: false, reason: "token_revoked" };
+      }
+    }
     return {
       ok: true,
       uid: payload.uid,
@@ -374,7 +384,9 @@ export function createAuthService({
     }
     const acc = resolveAccountByUsername(username.toLowerCase());
     const storedHash = acc?.auth?.passwordHash;
-    if (!acc || !verifyPassword(password, storedHash)) {
+    const dummyHash = "scrypt$16384$8$1$00000000000000000000000000000000$00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
+    const okPw = verifyPassword(password, storedHash || dummyHash);
+    if (!acc || !storedHash || !okPw) {
       return { ok: false, status: 401, error: "invalid username or password" };
     }
     if (acc.banned === true) {
@@ -412,6 +424,13 @@ export function createAuthService({
         ? account.username
         : String(account.uid);
     const usernameLower = username.toLowerCase();
+    const mappedUid = usernameIndex.get(usernameLower);
+    if (mappedUid && mappedUid !== String(account.uid)) {
+      const other = typeof store.getAccount === "function" ? store.getAccount(mappedUid) : null;
+      if (other) {
+        throw new Error("username already taken by another account");
+      }
+    }
     const now = Date.now();
     account.auth = {
       ...existing,

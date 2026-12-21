@@ -248,11 +248,21 @@ function showNext(win, state) {
     okBtn.textContent = "同意购买";
 
     let decided = false;
+    let onWindowKey = null;
+    const cleanupKeyListeners = () => {
+      if (!onWindowKey) return;
+      try {
+        win.removeEventListener("keydown", onWindowKey, true);
+        win.removeEventListener("keyup", onWindowKey, true);
+      } catch { /* ignore */ }
+      onWindowKey = null;
+    };
     const finish = (decision) => {
       if (decided) return;
       decided = true;
       cancelBtn.disabled = true;
       okBtn.disabled = true;
+      cleanupKeyListeners();
       if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
       state.active = null;
       try {
@@ -271,13 +281,15 @@ function showNext(win, state) {
       "pointerdown", "pointermove", "pointerup", "mousedown", "mousemove", "mouseup", "wheel", "click"]) {
       overlay.addEventListener(type, block, false);
     }
-    overlay.addEventListener("keydown", (event) => {
+    onWindowKey = (event) => {
       event.stopPropagation();
-      if (event.key === "Escape") {
+      if (event.type === "keydown" && event.key === "Escape") {
         event.preventDefault();
         finish("cancel");
       }
-    }, false);
+    };
+    win.addEventListener("keydown", onWindowKey, true);
+    win.addEventListener("keyup", onWindowKey, true);
 
     actions.appendChild(cancelBtn);
     actions.appendChild(okBtn);

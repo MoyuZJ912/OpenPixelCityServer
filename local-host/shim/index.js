@@ -316,7 +316,18 @@ export function createShim(env = {}) {
 
   function storageClearSync() {
     try {
-      storage.clear();
+      const preserved = [];
+      for (let i = 0; i < storage.length; i++) {
+        const k = storage.key(i);
+        if (k && k.startsWith('xk_')) preserved.push(k);
+      }
+      const keep = new Set(preserved);
+      const toRemove = [];
+      for (let i = 0; i < storage.length; i++) {
+        const k = storage.key(i);
+        if (k && !keep.has(k)) toRemove.push(k);
+      }
+      for (const k of toRemove) storage.removeItem(k);
     } catch {
       /* ignore */
     }

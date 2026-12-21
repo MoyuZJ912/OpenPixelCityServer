@@ -42,7 +42,7 @@ function toBytes(data) {
   return null;
 }
 
-// 把 number/"h~l"/数字字符串统一成客户端要求的 "h~l" 字符串。
+// 把 number/bigint/"h~l"/数字字符串统一成客户端要求的 "h~l" 字符串。
 function int64String(value) {
   if (typeof value === "string") {
     const s = value.trim();
@@ -50,15 +50,23 @@ function int64String(value) {
       const [h, l] = s.split("~");
       return `${Number(h) || 0}~${Number(l) >>> 0}`;
     }
-    if (/^-?\d+$/.test(s)) return int64String(Number(s));
+    if (/^-?\d+$/.test(s)) {
+      try {
+        const b = BigInt(s);
+        return `${Number(b >> 32n)}~${Number(b & 0xffffffffn)}`;
+      } catch {
+        return "0~0";
+      }
+    }
     return "0~0";
   }
-  if (typeof value === "bigint") return int64String(Number(value));
+  if (typeof value === "bigint") {
+    return `${Number(value >> 32n)}~${Number(value & 0xffffffffn)}`;
+  }
   const n = Number(value);
   if (!Number.isFinite(n)) return "0~0";
-  const hi = Math.trunc(n / 4294967296);
-  const lo = ((n % 4294967296) + 4294967296) % 4294967296;
-  return `${hi}~${lo}`;
+  const b = BigInt(Math.trunc(n));
+  return `${Number(b >> 32n)}~${Number(b & 0xffffffffn)}`;
 }
 
 // 解析 int64：接受 number、数字字符串、以及 "h~l"（高 32 位 int32 / 低 32 位 uint32）。
@@ -559,9 +567,10 @@ export function attachWebSocket({
       session.send(ID_CREATE_PLAYER, { c2o3de: 0, m2s3g: "创建角色失败", p2l3ayer_id: "0~0", n2a3me: "", s2e3x: 1, l2e3vel: 0, r2e3g_time: nowSec() });
       return;
     }
-    session.player = player;
-    session.playerId = player.id;
-    session.nickname = String(player.name ?? name);
+    if (player) {
+      session.playerId = player.id;
+      session.nickname = String(player.name ?? name);
+    }
     session.send(ID_CREATE_PLAYER, {
       c2o3de: 1,
       m2s3g: "ok",
@@ -590,6 +599,11 @@ export function attachWebSocket({
   }
 
   function handleRename(session, data) {
+    if (!session.uid || !session.authenticated) {
+      statsData.rejected++;
+      session.send(ID_RENAME, { c2o3de: 0, m2s3g: "请先登录", n2a3me: "", s2e3x: 1 });
+      return;
+    }
     const target = resolveEditTarget(session);
     if (!target) {
       statsData.rejected++;
@@ -664,6 +678,12 @@ export function attachWebSocket({
       session.send(ID_ENTER_PLAYER, { c2o3de: 0, m2s3g: "账号已被封禁" });
       return;
     }
+    if (session.playerId != null && Number(session.playerId) !== Number(player.id)) {
+      session.firstRoundTriggered = false;
+    }
+    player.lastLoginAt = Date.now();
+    player.loginCount = Math.max(0, Number(player.loginCount) || 0) + 1;
+    try { if (typeof store?.savePlayer === "function") store.savePlayer(player); } catch {}
     session.playerId = player.id;
     session.player = player;
     session.nickname = String(player.name ?? session.nickname ?? "");
@@ -731,6 +751,7 @@ export function attachWebSocket({
         await handleEnterPlayer(session, data);
         return;
       case ID_ENTER_GAME:
+        if (!session.authenticated) return;
         // 宽松接受误发的 C→S 10003（c1tos2 无表）。
         await handleEnterGameRequest(session);
         return;
@@ -742,6 +763,15 @@ export function attachWebSocket({
         break;
     }
 
+    if (!session.authenticated || !session.player) {
+      statsData.rejected++;
+      return;
+    }
+    if (session.account?.banned === true) {
+      statsData.rejected++;
+      try { session.kick("账号已被封禁"); } catch {}
+      return;
+    }
     if (!dispatch || typeof dispatch.handle !== "function") {
       logf(`[ws] no dispatcher, drop id=${id} sid=${session.sid}`);
       return;
@@ -753,7 +783,7 @@ export function attachWebSocket({
     }
   }
 
-  const wss = new WebSocketServer({ server });
+  const wss = new WebSocketServer({ server, maxPayload: 1024 * 1024 });
 
   wss.on("error", (e) => {
     recordError(e, "wss error");
@@ -818,6 +848,7 @@ export function attachWebSocket({
     const now = Date.now();
     for (const session of [...sessions]) {
       try {
+        if (!session.ws || session.ws.readyState !== 1) continue;
         if (now - session.lastSeenAt <= idleMs) continue;
         statsData.timeouts++;
         logf(`[ws] idle timeout sid=${session.sid} uid=${session.uid || "-"}`);

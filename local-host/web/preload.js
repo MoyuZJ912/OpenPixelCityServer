@@ -82,18 +82,20 @@
       } catch (e) {}
     }, 2500);
     // 后台虚拟屏可能暂停 rAF：隐藏时用定时器兜底，并记录首帧供排障
-    // 调试命令通道：轮询 /__cmd，一次性 eval 本地写入的 JS（用于后台自测排障）
-    let lastCmd = "";
-    setInterval(() => {
-      fetch('/__cmd?ts=' + Date.now(), { cache: 'no-store' }).then((r) => {
-        if (r.status !== 200) return null;
-        return r.text();
-      }).then((code) => {
-        if (!code || code === lastCmd) return;
-        lastCmd = code;
-        try { (0, eval)(code); } catch (e) { sendLog('cmd-error', e && (e.stack || e.message)); }
-      }).catch(() => {});
-    }, 1200);
+    // 调试命令通道仅在显式携带 ?debugCmd=1 时开启，避免正常游玩持续轮询与远程 eval 风险
+    if (/[?&]debugCmd=1(?:&|$)/.test(W.location.search || '')) {
+      let lastCmd = "";
+      setInterval(() => {
+        fetch('/__cmd?ts=' + Date.now(), { cache: 'no-store' }).then((r) => {
+          if (r.status !== 200) return null;
+          return r.text();
+        }).then((code) => {
+          if (!code || code === lastCmd) return;
+          lastCmd = code;
+          try { (0, eval)(code); } catch (e) { sendLog('cmd-error', e && (e.stack || e.message)); }
+        }).catch(() => {});
+      }, 1200);
+    }
     const nativeRAF = W.requestAnimationFrame ? W.requestAnimationFrame.bind(W) : null;
     const nativeCAF = W.cancelAnimationFrame ? W.cancelAnimationFrame.bind(W) : null;
     let rafReq = 0, rafFired = 0, timerSeq = 0;
@@ -101,9 +103,20 @@
     W.requestAnimationFrame = function (cb) {
       rafReq++;
       if (rafReq === 1) sendLog('diag', 'raf requested');
-      const wrapped = (t) => { rafFired++; if (rafFired === 1) sendLog('diag', 'raf fired'); try { cb(t); } catch (e) { sendLog('raf-cb-error', e && (e.stack || e.message)); } };
+      const wrapped = (t) => {
+        rafFired++;
+        if (rafFired === 1) sendLog('diag', 'raf fired');
+        try { cb(t); } catch (e) {
+          sendLog('raf-cb-error', e && (e.stack || e.message));
+          if (W.__xkBootError && W.__xkBootPhase !== 'running') {
+            try { W.__xkBootError(e); } catch (_) {}
+          }
+          throw e;
+        }
+      };
       if (!nativeRAF || document.hidden) {
-        const id = ++timerSeq;
+        // 负 ID 避免与浏览器原生正整数 rAF ID 冲突
+        const id = -(++timerSeq);
         const to = setTimeout(() => { timers.delete(id); wrapped(performance.now()); }, 16);
         timers.set(id, to);
         return id;
@@ -239,10 +252,9 @@
         } else if (isLoop(u.hostname) && !localHost) {
           // 页面通过局域网 IP 访问时，把回环 WS 地址修正到页面主机
           s = u.protocol + '//' + pageHost + (u.port ? ':' + u.port : '') + u.pathname + u.search;
-        } else if (u.hostname === pageHost || isLoop(u.hostname)) {
-          // 同主机（含 127.0.0.1/localhost）的 WS（如 serversV15 返回的本地游戏服）允许直连
+        } else if (u.protocol === 'ws:' || u.protocol === 'wss:') {
+          // 允许同主机、回环地址以及集群 dispatch.servers 下发的其他游戏服节点
         } else {
-          // 断网策略：未知外网 WebSocket 一律本地黑洞，不向真实外网发起连接
           s = 'ws://127.0.0.1:1/__blocked';
           log('WebSocket blocked external', u.href.slice(0, 140));
         }
@@ -382,15 +394,103 @@
   ensureMethod('offAccelerometerChange', () => {});
   ensureMethod('onNetworkStatusChange', () => {});
   ensureMethod('setPreferredFramesPerSecond', () => {});
-  ensureMethod('showKeyboard', (opts) => cbOk(opts, {}));
-  ensureMethod('hideKeyboard', (opts) => cbOk(opts, {}));
-  ensureMethod('updateKeyboard', (opts) => cbOk(opts, {}));
-  ensureMethod('onKeyboardInput', () => {});
-  ensureMethod('onKeyboardConfirm', () => {});
-  ensureMethod('onKeyboardComplete', () => {});
-  ensureMethod('offKeyboardInput', () => {});
-  ensureMethod('offKeyboardConfirm', () => {});
-  ensureMethod('offKeyboardComplete', () => {});
+  // ---------- 浏览器原生 EditBox 软键盘桥接 ----------
+  // Cocos EditBox 仅依赖 showKeyboard/hideKeyboard/onKeyboardInput/Confirm/Complete；
+  // 此前全部为空实现导致浏览器端无法聊天、发 GM 指令、改名、搜索或输入兑换码。
+  const kbBridge = (() => {
+    const listeners = { input: [], confirm: [], complete: [] };
+    let overlay = null;
+    let inputEl = null;
+    let activeOpts = null;
+    let completed = false;
+    function emit(kind, value) {
+      const list = listeners[kind].slice();
+      for (const cb of list) {
+        try { cb({ value: String(value == null ? '' : value) }); } catch (e) { warn('kb cb error', e); }
+      }
+    }
+    function close(reason) {
+      const el = inputEl;
+      const val = el ? el.value : '';
+      if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
+      overlay = null;
+      inputEl = null;
+      activeOpts = null;
+      if (!completed) {
+        completed = true;
+        if (reason === 'confirm') emit('confirm', val);
+        emit('complete', val);
+      }
+    }
+    function show(opts) {
+      close('replace');
+      opts = opts || {};
+      activeOpts = opts;
+      completed = false;
+      const wrap = document.createElement('div');
+      wrap.style.cssText = 'position:fixed;inset:0;z-index:99998;display:flex;align-items:flex-end;justify-content:center;background:rgba(0,0,0,0.28);padding:12px;box-sizing:border-box;';
+      const bar = document.createElement('div');
+      bar.style.cssText = 'width:100%;max-width:560px;display:flex;gap:8px;align-items:center;background:#1f2430;border:1px solid #3c465d;border-radius:10px;padding:8px 10px;box-shadow:0 8px 24px rgba(0,0,0,0.45);';
+      const el = document.createElement(opts.multiple ? 'textarea' : 'input');
+      if (!opts.multiple) el.type = 'text';
+      if (opts.maxLength > 0) el.maxLength = opts.maxLength;
+      el.value = opts.defaultValue != null ? String(opts.defaultValue) : '';
+      el.placeholder = opts.placeholder || '请输入内容';
+      el.style.cssText = 'flex:1;min-width:0;font-size:15px;line-height:1.4;padding:8px 10px;border-radius:6px;border:1px solid #4c5772;background:#12161f;color:#fff;outline:none;' + (opts.multiple ? 'min-height:68px;resize:none;' : '');
+      const okBtn = document.createElement('button');
+      okBtn.type = 'button';
+      okBtn.textContent = ({ done: '完成', next: '下一个', search: '搜索', go: '前往', send: '发送' }[opts.confirmType]) || '确定';
+      okBtn.style.cssText = 'flex:0 0 auto;padding:8px 14px;border:none;border-radius:6px;background:#3b82f6;color:#fff;font-size:14px;font-weight:600;cursor:pointer;';
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.textContent = '取消';
+      cancelBtn.style.cssText = 'flex:0 0 auto;padding:8px 10px;border:1px solid #4c5772;border-radius:6px;background:#262d3d;color:#d1d5db;font-size:14px;cursor:pointer;';
+      el.addEventListener('input', () => emit('input', el.value));
+      el.addEventListener('keydown', (ev) => {
+        ev.stopPropagation();
+        if (ev.key === 'Escape') { ev.preventDefault(); close('cancel'); }
+        else if (ev.key === 'Enter' && !opts.multiple) {
+          ev.preventDefault();
+          const val = el.value;
+          if (opts.confirmHold) emit('confirm', val);
+          else close('confirm');
+        }
+      });
+      el.addEventListener('keyup', (ev) => ev.stopPropagation());
+      okBtn.addEventListener('click', () => {
+        const val = el.value;
+        if (opts.confirmHold) emit('confirm', val);
+        else close('confirm');
+      });
+      cancelBtn.addEventListener('click', () => close('cancel'));
+      wrap.addEventListener('click', (ev) => { if (ev.target === wrap) close('blur'); });
+      bar.appendChild(el);
+      bar.appendChild(okBtn);
+      bar.appendChild(cancelBtn);
+      wrap.appendChild(bar);
+      (document.body || document.documentElement).appendChild(wrap);
+      overlay = wrap;
+      inputEl = el;
+      setTimeout(() => { try { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } catch (e) {} }, 0);
+      cbOk(opts, { errMsg: 'showKeyboard:ok' });
+    }
+    return {
+      show,
+      hide(opts) { close('hide'); cbOk(opts, { errMsg: 'hideKeyboard:ok' }); },
+      update(opts) { if (inputEl && opts && opts.value !== undefined) inputEl.value = String(opts.value); cbOk(opts, { errMsg: 'updateKeyboard:ok' }); },
+      on(k, cb) { if (typeof cb === 'function' && !listeners[k].includes(cb)) listeners[k].push(cb); },
+      off(k, cb) { if (!cb) { listeners[k].length = 0; return; } const i = listeners[k].indexOf(cb); if (i >= 0) listeners[k].splice(i, 1); },
+    };
+  })();
+  bl.showKeyboard = kbBridge.show;
+  bl.hideKeyboard = kbBridge.hide;
+  bl.updateKeyboard = kbBridge.update;
+  bl.onKeyboardInput = (cb) => kbBridge.on('input', cb);
+  bl.onKeyboardConfirm = (cb) => kbBridge.on('confirm', cb);
+  bl.onKeyboardComplete = (cb) => kbBridge.on('complete', cb);
+  bl.offKeyboardInput = (cb) => kbBridge.off('input', cb);
+  bl.offKeyboardConfirm = (cb) => kbBridge.off('confirm', cb);
+  bl.offKeyboardComplete = (cb) => kbBridge.off('complete', cb);
   ensureMethod('getOpenDataContext', () => ({ canvas: document.createElement('canvas'), postMessage() {} }));
   ensureMethod('getSharedCanvas', () => document.createElement('canvas'));
   ensureMethod('onMessage', () => {});
@@ -469,27 +569,27 @@
       emit('cancel', removed, all);
       e.preventDefault();
     }, { passive: false });
-    // 鼠标（无 touch 环境下也能操作）：pointer 事件 -> touch 事件
+    // 鼠标（无 touch 环境下也能操作）：pointer 事件 -> touch 事件（绑定 window 防止拖出画布松开卡拖拽）
     target.addEventListener('pointerdown', (e) => {
-      if (e.pointerType === 'touch') return;
+      if (e.pointerType === 'touch' || (typeof e.button === 'number' && e.button !== 0)) return;
       const p = { identifier: 1000 + seq++, clientX: e.clientX, clientY: e.clientY, pageX: e.pageX, pageY: e.pageY };
       active.set(p.identifier, p);
       emit('start', [p], Array.from(active.values()));
     });
-    target.addEventListener('pointermove', (e) => {
+    W.addEventListener('pointermove', (e) => {
       if (e.pointerType === 'touch' || !active.size) return;
       const arr = Array.from(active.values());
       arr.forEach((p) => { p.clientX = e.clientX; p.clientY = e.clientY; p.pageX = e.pageX; p.pageY = e.pageY; });
       emit('move', arr.slice(0, 1), Array.from(active.values()));
     });
-    const up = (e) => {
+    const endPointer = (e, kind) => {
       if (e.pointerType === 'touch' || !active.size) return;
       const arr = Array.from(active.values());
       active.clear();
-      emit('end', arr, []);
+      emit(kind, arr, []);
     };
-    target.addEventListener('pointerup', up);
-    target.addEventListener('pointercancel', up);
+    W.addEventListener('pointerup', (e) => endPointer(e, 'end'));
+    W.addEventListener('pointercancel', (e) => endPointer(e, 'cancel'));
     // 鼠标事件（引擎在桌面环境用 wx.onMouseDown/Move/Up）
     const mouseHandlers = { down: [], move: [], up: [], wheel: [] };
     target.addEventListener('mousedown', (e) => mouseHandlers.down.forEach((cb) => cb({ x: e.clientX, y: e.clientY, button: e.button })));
@@ -616,18 +716,21 @@
       },
       writeFile(opts) {
         files.set(opts.filePath, { data: opts.data });
+        revokeBlobUrl(opts.filePath);
         cbOk(opts, {});
       },
       writeFileSync(p, data, encoding) {
         files.set(p, { data });
+        revokeBlobUrl(p);
       },
       copyFile(opts) {
         const e = files.get(opts.srcPath);
         if (!e) { cbFail(opts, { errMsg: 'copyFile:fail no such file ' + opts.srcPath }); return; }
         files.set(opts.destPath, { data: e.data });
+        revokeBlobUrl(opts.destPath);
         cbOk(opts, {});
       },
-      unlink(opts) { files.delete(opts.filePath); cbOk(opts, {}); },
+      unlink(opts) { files.delete(opts.filePath); revokeBlobUrl(opts.filePath); cbOk(opts, {}); },
       access(opts) {
         if (files.has(opts.path) || dirs.has(opts.path)) { cbOk(opts, {}); return; }
         try { syncFetchPackageFile(opts.path); cbOk(opts, {}); } catch (e) {
@@ -646,17 +749,17 @@
       mkdirSync(p) { dirs.add(p); },
       rmdir(opts) {
         const prefix = String(opts.dirPath).replace(/\/+$/, '');
-        for (const k of Array.from(files.keys())) if (k === prefix || k.startsWith(prefix + '/')) files.delete(k);
+        for (const k of Array.from(files.keys())) if (k === prefix || k.startsWith(prefix + '/')) { files.delete(k); revokeBlobUrl(k); }
         dirs.delete(prefix);
         cbOk(opts, {});
       },
       rmdirSync(p) {
         const prefix = String(p).replace(/\/+$/, '');
-        for (const k of Array.from(files.keys())) if (k === prefix || k.startsWith(prefix + '/')) files.delete(k);
+        for (const k of Array.from(files.keys())) if (k === prefix || k.startsWith(prefix + '/')) { files.delete(k); revokeBlobUrl(k); }
         dirs.delete(prefix);
       },
       unzip(opts) { cbFail(opts, { errMsg: 'unzip:fail not supported by browser host' }); },
-      unlinkSync(p) { files.delete(p); },
+      unlinkSync(p) { files.delete(p); revokeBlobUrl(p); },
     };
     async function fetchArrayBuffer(url) {
       const rw = rewriteUrl(url);
@@ -679,7 +782,7 @@
             return;
           }
           const { statusCode, ab } = await fetchArrayBuffer(opts.url);
-          if (statusCode >= 200 && statusCode < 300) files.set(target, { data: ab });
+          if (statusCode >= 200 && statusCode < 300) { files.set(target, { data: ab }); revokeBlobUrl(target); }
           cbOk(opts, { tempFilePath: target, filePath: target, statusCode, errMsg: 'downloadFile:ok' });
         } catch (e) {
           cbFail(opts, { errMsg: 'downloadFile:fail ' + (e && e.message ? e.message : e) });
@@ -716,6 +819,13 @@
       return u8.buffer;
     })();
     const blobUrls = new Map();
+    function revokeBlobUrl(p) {
+      const old = blobUrls.get(p);
+      if (old) {
+        blobUrls.delete(p);
+        try { URL.revokeObjectURL(old); } catch (e) {}
+      }
+    }
     function blobUrlFor(p) {
       if (blobUrls.has(p)) return blobUrls.get(p);
       let e = files.get(p);
@@ -760,7 +870,16 @@
       get duration() { return isFinite(el.duration) ? el.duration : 0; },
       get paused() { return el.paused; },
       get buffered() { return 0; },
-      volume: 1, loop: false, autoplay: false, startTime: 0, playbackRate: 1, obeyMuteSwitch: true,
+      get volume() { return el.volume; },
+      set volume(v) { const n = Number(v); if (Number.isFinite(n)) el.volume = Math.max(0, Math.min(1, n)); },
+      get loop() { return el.loop; },
+      set loop(v) { el.loop = Boolean(v); },
+      get autoplay() { return el.autoplay; },
+      set autoplay(v) { el.autoplay = Boolean(v); },
+      startTime: 0,
+      get playbackRate() { return el.playbackRate; },
+      set playbackRate(v) { const n = Number(v); if (Number.isFinite(n) && n > 0) el.playbackRate = n; },
+      obeyMuteSwitch: true,
       play() { const p = el.play(); if (p && p.catch) p.catch(() => {}); },
       pause() { el.pause(); },
       stop() { try { el.pause(); el.currentTime = 0; } catch (e) {} },

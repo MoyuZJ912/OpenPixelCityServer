@@ -358,15 +358,18 @@ async function deleteGateAccount(account) {
   showGateError("");
   renderAccountList();
   try {
-    if (account.server) {
+    // 总是尝试通知后端删除，防止刚新建尚未刷新的账号在刷新后复活
+    if (account.server || gateServerAccounts.some((a) => normalizeUid(a && a.uid) === uid) || true) {
       const res = await fetch("/__accounts/" + encodeURIComponent(uid), { method: "DELETE" });
       if (!res.ok && res.status !== 404) {
-        let detail = "HTTP " + res.status;
-        try {
-          const j = await res.json();
-          if (j && j.error) detail = j.error;
-        } catch {}
-        throw new Error(detail);
+        if (account.server) {
+          let detail = "HTTP " + res.status;
+          try {
+            const j = await res.json();
+            if (j && j.error) detail = j.error;
+          } catch {}
+          throw new Error(detail);
+        }
       }
     }
     gateFetchSeq += 1;

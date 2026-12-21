@@ -10,11 +10,12 @@ export function currentDayKey(nowSec = Math.floor(Date.now() / 1000)) {
 }
 
 export function currentWeekKey(nowSec = Math.floor(Date.now() / 1000)) {
-  const shifted = Math.floor(nowSec) + DAY_OFFSET_SEC;
-  const dayIdx = Math.floor(shifted / 86400);
-  const dow = (dayIdx + 3) % 7; // 0=Mon..6=Sun
-  const mondayIdx = dayIdx - dow;
-  return `W${mondayIdx}`;
+  const shifted = (Math.floor(nowSec) + DAY_OFFSET_SEC) * 1000;
+  const d = new Date(shifted);
+  const offset = (d.getUTCDay() + 6) % 7;
+  d.setUTCHours(0, 0, 0, 0);
+  d.setUTCDate(d.getUTCDate() - offset);
+  return d.toISOString().slice(0, 10);
 }
 
 export function createScheduler({ tickMs = 30000, log = () => {}, ctx = {} } = {}) {
@@ -52,15 +53,21 @@ export function createScheduler({ tickMs = 30000, log = () => {}, ctx = {} } = {
     const tickCtx = { ...ctx, nowMs, nowSec, dayKey: dk, weekKey: wk, dayChanged, weekChanged };
     try {
       for (const job of jobs.values()) {
-        try {
-          if (dayChanged && job.onDay) await job.onDay(tickCtx);
-          if (weekChanged && job.onWeek) await job.onWeek(tickCtx);
-          if (job.run && (job.intervalMs === 0 || nowMs - job.lastRunAt >= job.intervalMs)) {
-            job.lastRunAt = nowMs;
-            await job.run(tickCtx);
+        if (dayChanged && job.onDay) {
+          try { await job.onDay(tickCtx); } catch (e) {
+            try { log(`[scheduler] job=${job.name} onDay err: ${e && e.stack ? e.stack : e}`); } catch {}
           }
-        } catch (e) {
-          try { log(`[scheduler] job=${job.name} err: ${e && e.stack ? e.stack : e}`); } catch {}
+        }
+        if (weekChanged && job.onWeek) {
+          try { await job.onWeek(tickCtx); } catch (e) {
+            try { log(`[scheduler] job=${job.name} onWeek err: ${e && e.stack ? e.stack : e}`); } catch {}
+          }
+        }
+        if (job.run && (job.intervalMs === 0 || nowMs - job.lastRunAt >= job.intervalMs)) {
+          job.lastRunAt = nowMs;
+          try { await job.run(tickCtx); } catch (e) {
+            try { log(`[scheduler] job=${job.name} run err: ${e && e.stack ? e.stack : e}`); } catch {}
+          }
         }
       }
     } finally {
