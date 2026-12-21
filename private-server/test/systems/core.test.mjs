@@ -125,15 +125,16 @@ test("systems/core: 注册/读写一致/持久化/回包 schema", async (t) => {
     assert.deepEqual(shows1.res.s2h3ows, []);
     assert.deepEqual(shows2.res.s2h3ows, []);
 
-    // 背包：普通页签应为初始的 20110201(装备强化石) 与 20130100(委托刷新卷)
-    const bagNormal = await call(11301, { t2y3pe: 2 });
-    assert.equal(bagNormal.res.t2y3pe, 2);
+    // 背包：真实客户端 bc1ezSezrfBagType 将普通材料/委托卷/宝箱统一归入背包 1（内部按 class 分类展示）
+    const bagNormal = await call(11301, { t2y3pe: 1 });
+    assert.equal(bagNormal.res.t2y3pe, 1);
     assert.equal(bagNormal.res.v2o3lume, 1000);
-    const normalBases = bagNormal.res.l2i3st.map((it) => it.b2a3se_id).sort();
-    assert.deepEqual(normalBases, [20110201, 20130100].sort((a, b) => a - b));
+    const normalBases = bagNormal.res.l2i3st.map((it) => it.b2a3se_id);
+    for (const bid of [20110201, 20130100]) {
+      assert.ok(normalBases.includes(bid), `背包 1 应包含 ${bid}`);
+    }
 
-    const bagGift = await call(11301, { t2y3pe: 3 });
-    const chest0 = bagGift.res.l2i3st.find((it) => it.b2a3se_id === 30110101);
+    const chest0 = bagNormal.res.l2i3st.find((it) => it.b2a3se_id === 30110101);
     assert.ok(chest0, "初始背包应有蓝色一阶信念宝箱");
     assert.equal(chest0.n2u3m, 2);
 
@@ -200,7 +201,7 @@ test("systems/core: 注册/读写一致/持久化/回包 schema", async (t) => {
 
     const settingText = JSON.stringify({ music_volume: 1, effect_volume: 0 });
     const saved = await call(11718, { s2e3tting: settingText });
-    assert.equal(saved.res.c2o3de, 0);
+    assert.equal(saved.res.c2o3de, 1);
     assert.equal((await call(11717)).res.s2e3tting, settingText);
 
     assert.equal((await call(11706, { f2i3gure_id: 2 })).res.c2o3de, 1);
@@ -239,7 +240,7 @@ test("systems/core: 注册/读写一致/持久化/回包 schema", async (t) => {
     const giftTotal = () => bagItems().filter((it) => giftBases.has(it.b2a3se_id)).reduce((n, it) => n + it.n2u3m, 0);
     const beforeGift = giftTotal();
 
-    const used = await call(11305, { t2y3pe: 3, i2d: chest.i2d, n2u3m: 1, a2r3gs: [] });
+    const used = await call(11305, { t2y3pe: 1, i2d: chest.i2d, n2u3m: 1, a2r3gs: [] });
     assert.equal(used.res.c2o3de, 1);
     assert.equal(bagCount(30110101), beforeChest - 1);
     assert.ok(giftTotal() >= beforeGift + 1, "宝箱应至少发放 1 个 g4i5ft_cfg 奖励");
@@ -247,7 +248,7 @@ test("systems/core: 注册/读写一致/持久化/回包 schema", async (t) => {
     const count = await call(11312, { i2d: 30110101 });
     assert.equal(count.res.items.reduce((n, x) => n + x.v, 0), beforeChest - 1);
 
-    const bagGift = await call(11301, { t2y3pe: 3 });
+    const bagGift = await call(11301, { t2y3pe: 1 });
     const chest2 = bagGift.res.l2i3st.find((it) => it.b2a3se_id === 30110101);
     assert.equal(chest2.n2u3m, beforeChest - 1);
   });

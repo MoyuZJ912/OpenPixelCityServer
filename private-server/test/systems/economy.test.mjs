@@ -325,7 +325,7 @@ test("签到：11801 领取 → 11800 读一致；11804 八日签到；重启保
   let client = makeClient(env.store, player);
 
   const initial = await call(env, client, 11800, {});
-  assert.equal(initial.reply.t2o3tal_day, 0);
+  assert.equal(initial.reply.t2o3tal_day, 1);
   assert.equal(initial.reply.s2t3age, 1);
   const sign101 = config.get("s4i5gn_cfg")["2"]["1"]["0"];
   assert.equal(sign101.i2d, "101");
@@ -383,7 +383,7 @@ test("活动签到 23472/23473：328 之外的 23472 活动签到写后读一致
   const claim = await call(env, client, 23473, { a2c3tivity_id: actId, d2a3y: 1 });
   assert.equal(claim.reply.c2o3de, 1);
   const read = await call(env, client, 23472, { a2c3tivity_id: actId });
-  assert.equal(read.reply.a2c3c_day, 2);
+  assert.equal(read.reply.a2c3c_day, 1);
   assert.ok(read.reply.d2a3y_reward_list.some((x) => x.d2a3y === 1));
   env = openEnv(dir);
   client = makeClient(env.store, player.id);

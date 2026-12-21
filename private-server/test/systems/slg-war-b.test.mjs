@@ -234,7 +234,7 @@ test("maze full flow, idempotency, vanished guards, shop limits, sweep, and cycl
   const coinAfterFirst = getCurrency(core, "r2e3d_cliff");
   assert.ok(coinAfterFirst > mazeCoinBefore);
   const bat2 = await callProto(env, player, 20205, { i2n3dex: 2 });
-  assert.equal(bat2.pushes.find((p) => p.id === 20221).data.r2e3ward.length, 0);
+  assert.equal(bat2.data.c2o3de, 0);
   assert.equal(getCurrency(core, "r2e3d_cliff"), coinAfterFirst);
 
   // Enemy lineup + pick relic (same idempotent, different rejected)
@@ -254,12 +254,13 @@ test("maze full flow, idempotency, vanished guards, shop limits, sweep, and cycl
   assert.equal(rec.data.c2o3de, 1);
   assert.ok(rec.pushes.some((p) => p.id === 20211));
 
-  // Feast (17) heals once & ignores repeat when already done
+  // Feast (17) selects then heals once & rejects repeat when already done
+  assert.equal((await callProto(env, player, 20202, { i2n3dex: 17, o2p3_type: 1, a2r3g_list: [] })).data.c2o3de, 1);
   const feast1 = await callProto(env, player, 20205, { i2n3dex: 17 });
   assert.equal(feast1.data.c2o3de, 1);
   assert.ok(feast1.pushes.some((p) => p.id === 20215));
   const feast2 = await callProto(env, player, 20205, { i2n3dex: 17 });
-  assert.equal(feast2.pushes.some((p) => p.id === 20215), false);
+  assert.equal(feast2.data.c2o3de, 0);
 
   // Formation filters invalid entries & tickList rejects eventType=0
   assert.equal((await callProto(env, player, 20216, { l2i3st: [{ p2o3s: 1, i2d: 1 }, { p2o3s: 2, i2d: 0 }] })).data.c2o3de, 1);
@@ -284,6 +285,12 @@ test("maze full flow, idempotency, vanished guards, shop limits, sweep, and cycl
   core.currency.r2e3d_cliff = 0;
   assert.equal((await callProto(env, player, 20214, { i2d: 1, n2u3m: 1 })).data.c2o3de, 0);
   addCurrency(core, "r2e3d_cliff", 1000);
+  // 未遇见的商店商品不允许直接购买
+  assert.equal((await callProto(env, player, 20214, { i2d: 1, n2u3m: 1 })).data.c2o3de, 0);
+  if (!player.state.slg.warB.maze.encounteredShopIds.includes(1)) {
+    player.state.slg.warB.maze.encounteredShopIds.push(1);
+    env.store.savePlayer(player);
+  }
   const buy1 = await callProto(env, player, 20214, { i2d: 1, n2u3m: 1 });
   assert.equal(buy1.data.c2o3de, 1);
   assert.equal(buy1.data.n2u3m, 1);
@@ -295,6 +302,7 @@ test("maze full flow, idempotency, vanished guards, shop limits, sweep, and cycl
   // Clear all 3 layers via boss 48 -> passTimes increments & achievement 1 claimable once
   assert.equal((await callProto(env, player, 20219)).data.c2o3de, 0);
   for (let layer = 1; layer <= 3; layer++) {
+    await callProto(env, player, 20202, { i2n3dex: 48, o2p3_type: 1, a2r3g_list: [] });
     await callProto(env, player, 20205, { i2n3dex: 48 });
     const claim = await callProto(env, player, 20219);
     assert.equal(claim.data.c2o3de, 1);

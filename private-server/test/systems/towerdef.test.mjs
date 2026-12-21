@@ -326,10 +326,16 @@ test("systems/towerdef: 75 协议注册、零冲突、编解码往返、有状�
     assert.ok(washRes.decoded.attr.length >= 1);
 
     const gMergeA = addBagItem(core, 35200001, 1, config, { forceNew: true });
+    const gMergeB = addBagItem(core, 35200001, 1, config, { forceNew: true });
+    const gMergeC = addBagItem(core, 35200001, 1, config, { forceNew: true });
+    const gMergeD = addBagItem(core, 35200001, 1, config, { forceNew: true });
+    const gMergeE = addBagItem(core, 35200001, 1, config, { forceNew: true });
     const gLocked = addBagItem(core, 35200001, 1, config, { forceNew: true, exattr: [{ k: 9100, v: 1 }] });
     const mergeSkip = await call(dispatch, 32217, { list: [{ base_id: 35200001, ids: [{ id: gLocked.i2d }] }] });
     assert.equal(mergeSkip.decoded.code, 0, "锁定宝石不应被合成消耗");
-    const mergeOk = await call(dispatch, 32217, { list: [{ base_id: 35200001, ids: [{ id: gMergeA.i2d }] }] });
+    const mergeOk = await call(dispatch, 32217, {
+      list: [{ base_id: 35200001, ids: [gMergeA, gMergeB, gMergeC, gMergeD, gMergeE].map((g) => ({ id: g.i2d })) }],
+    });
     assert.equal(mergeOk.decoded.code, 1);
     assert.equal(mergeOk.decoded.list.length, 1);
     const seen = await call(dispatch, 32219, { id: mergeOk.decoded.list[0].id });

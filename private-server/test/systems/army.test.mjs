@@ -384,7 +384,16 @@ test("full stateful round-trip across all 109 army IDs + edge cases + restart pe
   assert.equal(replyOf(track(await call(env, c2, 15656)), 15656).r2e3s, 1);
   assert.equal(replyOf(track(await call(env, c1, 15657, { s2t3art_pos: 101, t2a3r_pos: 1 })), 15657).r2e3s, 1);
   assert.equal(replyOf(track(await call(env, c1, 15658)), 15658).r2e3s, 1);
+  // 同军团不可互相攻击
+  assert.equal(replyOf(await call(env, c1, 15660, { t2a3r_id: p2.id }), 15660).r2e3s, 0);
+  // 切换 p2 为敌对军团后再测试 15660 战斗与战报
+  const gCity = env.store.getAccount("__xk_army_ext_system__").armyExtDb.gwarCity;
+  const savedP2Gid = gCity.players[String(p2.id)].guildId;
+  gCity.players[String(p2.id)].guildId = savedP2Gid + 999;
+  env.store.saveAccount(env.store.getAccount("__xk_army_ext_system__"));
   assert.equal(replyOf(track(await call(env, c1, 15660, { t2a3r_id: p2.id })), 15660).r2e3s, 1);
+  gCity.players[String(p2.id)].guildId = savedP2Gid;
+  env.store.saveAccount(env.store.getAccount("__xk_army_ext_system__"));
   const c1Logs = replyOf(track(await call(env, c1, 15653)), 15653);
   assert.equal(c1Logs.a2k3t_list.length, 1);
   assert.equal(c1Logs.d2e3f_list.length, 0);
@@ -728,8 +737,14 @@ test("hub real-time pushes, simulateBattle integration, 15369 live watcher, and 
   s2Pushes.length = 0;
   await call(env, s1, 15656);
   assert.ok(s2Pushes.some((m) => m.id === 15654), "expected live 15654 push on enter city war");
+  const gCity2 = env.store.getAccount("__xk_army_ext_system__").armyExtDb.gwarCity;
+  const savedP2Gid2 = gCity2.players[String(p2.id)].guildId;
+  gCity2.players[String(p2.id)].guildId = savedP2Gid2 + 999;
+  env.store.saveAccount(env.store.getAccount("__xk_army_ext_system__"));
   s2Pushes.length = 0;
   await call(env, s1, 15660, { t2a3r_id: p2.id });
+  gCity2.players[String(p2.id)].guildId = savedP2Gid2;
+  env.store.saveAccount(env.store.getAccount("__xk_army_ext_system__"));
   assert.ok(s2Pushes.some((m) => m.id === 15653), "expected live 15653 defender log push");
   s2Pushes.length = 0;
   await call(env, s1, 15662, { p2o3s: 1 });

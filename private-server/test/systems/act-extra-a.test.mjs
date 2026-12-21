@@ -159,9 +159,13 @@ test("systems/activities/act-extra-a: 55 protocols registration, round-trip, sta
     // Nothing eligible yet
     assert.equal((await s1.call(dispatch, 22201)).decoded.r2e3s, 0);
 
-    // Simulate 25 minutes elapsed -> tiers 101 (10m) and 102 (20m) become claimable
-    mainPlayer.state.activities.extraA.online.lastTickMs = Date.now() - 25 * 60 * 1000;
-    const o1 = (await s1.call(dispatch, 22200)).decoded;
+    // Simulate elapsed time in ticks (handler caps single jump delta to 120s to stop offline farming)
+    mainPlayer.state.activities.extraA.online.lastTickMs = Date.now() - 15 * 60 * 1000;
+    let o1;
+    for (let i = 0; i < 13; i++) {
+      mainPlayer.state.activities.extraA.online.lastTickMs = Date.now() - 120 * 1000;
+      o1 = (await s1.call(dispatch, 22200)).decoded;
+    }
     assert.ok(o1.s2e3c >= 1500);
 
     const beforeTicket = bagCount(core, 20210100);

@@ -344,11 +344,9 @@ test("网关：角色归属校验、默认昵称、未登录保护", async () =>
     c.send(10005, { p2l3ayer_id: roleA });
     assert.equal((await c.waitFor(10005)).c2o3de, 0);
 
-    // C 误发 10003：仍按 schema 回包
+    // C 未登录误发 10003：网关必须拦截，不回包（防止泄露开服时间）
     c.send(10003);
-    const c03 = await c.waitFor(10003);
-    assert.ok(c03.t2i3me > 0);
-    assert.ok(c03.o2p3en_time > 0);
+    await assert.rejects(() => c.waitFor(10003, 300), /timeout waiting S->C 10003/);
   } finally {
     try { a.close(); } catch {}
     try { b.close(); } catch {}

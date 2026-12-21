@@ -190,6 +190,37 @@ test("systems/monster: 主城怪列表/打开/Dmbl/结算完整链", async (t) =
       l2i3st: [{ t2y3pe: 8, s2i3gn: 5, p2o3s_list: [{ p2o3s: 1, i2d: 1 }], b2e3ast_list: [], p2a3ram: '{"guard":1}' }],
     });
     assert.equal(confirmGuardJz.decoded.c2o3de, 1, "12015 should accept Guard3J2z (8/5)");
+
+    // 冒险场景进入时发送 12016 { t2y3pe: 1, s2i3gn: 109 (conq) }，不能被降级为 gameShow(99)
+    const conq = await call(12016, {
+      t2y3pe_list: [{ t2y3pe: 1, s2i3gn: 109, p2a3ram: '{"i2d":0}' }],
+    });
+    assert.equal(conq.decoded.l2i3st[0].s2i3gn, 109, "conq(109) 必须原样返回以触发 saveTeam -> initMap");
+    assert.ok(conq.decoded.l2i3st[0].p2o3s_list.length > 0, "conq(109) 应返回真实上阵队伍");
+
+    // 12015 切换队伍顺序后，12016 必须返回新队伍顺序
+    const heroList = ensureCore(player, config).core.heroes.list;
+    if (heroList.length >= 2) {
+      const hA = heroList[0].i2d;
+      const hB = heroList[1].i2d;
+      const sw = await call(12015, {
+        l2i3st: [{
+          t2y3pe: 1,
+          s2i3gn: 1,
+          p2o3s_list: [{ p2o3s: 1, i2d: hB }, { p2o3s: 2, i2d: hA }],
+          b2e3ast_list: [],
+          p2a3ram: '{"id":101001}',
+        }],
+      });
+      assert.equal(sw.decoded.c2o3de, 1);
+      const after = await call(12016, {
+        t2y3pe_list: [{ t2y3pe: 1, s2i3gn: 1, p2a3ram: '{"id":101001}' }],
+      });
+      assert.deepEqual(
+        after.decoded.l2i3st[0].p2o3s_list.slice(0, 2).map((x) => ({ p2o3s: x.p2o3s, i2d: x.i2d })),
+        [{ p2o3s: 1, i2d: hB }, { p2o3s: 2, i2d: hA }],
+      );
+    }
     noErrors();
   });
 

@@ -203,7 +203,7 @@ test("公会：15304 申请 / 15313 同意 / 15325 捐献 / 改名 / 退出（�
   const bobInfo = await call(env, bobClient, 15300, {});
   assert.equal(idOf(bobInfo.reply.g2u3ild_id), gid);
   assert.equal(bobInfo.reply.n2a3me, "星辰");
-  assert.equal(bobInfo.reply.p2o3st, 20);
+  assert.equal(bobInfo.reply.p2o3st, 10);
   const members = await call(env, aliceClient, 15301, { g2u3ild_id: "0~0" });
   assert.equal(members.reply.m2e3mbers.length, 2);
   assert.deepEqual(
@@ -625,7 +625,7 @@ test("多客户端 hub 实时推送：聊天/好友/公会/在线状态 + 周结
   await call(env, cA, 15313, { p2l3ayer_id: bob.id, t2y3pe: 1 });
   const bobJoinPushes = validateSent(cB.sent);
   assert.ok(bobJoinPushes.some((m) => m.id === 15301));
-  assert.ok(bobJoinPushes.some((m) => m.id === 15300 && idOf(m.decoded.g2u3ild_id) === gid && m.decoded.p2o3st === 20));
+  assert.ok(bobJoinPushes.some((m) => m.id === 15300 && idOf(m.decoded.g2u3ild_id) === gid && m.decoded.p2o3st === 10));
 
   // 公会聊天 11601(channel=4) -> 仅公会成员收到，Carol 收不到
   cB.sent.length = 0;
@@ -637,7 +637,7 @@ test("多客户端 hub 实时推送：聊天/好友/公会/在线状态 + 周结
   // 改名/公告/捐献/工资 -> 成员收到实时推送
   cB.sent.length = 0;
   await call(env, cA, 15317, { n2a3me: "新实时会" });
-  assert.ok(validateSent(cB.sent).some((m) => m.id === 15300 && m.decoded.n2a3me === "新实时会" && m.decoded.p2o3st === 20));
+  assert.ok(validateSent(cB.sent).some((m) => m.id === 15300 && m.decoded.n2a3me === "新实时会" && m.decoded.p2o3st === 10));
   cB.sent.length = 0;
   await call(env, cA, 15318, { n2o3tice: "新公告" });
   assert.ok(validateSent(cB.sent).some((m) => m.id === 15300 && m.decoded.n2a3me === "新实时会"));

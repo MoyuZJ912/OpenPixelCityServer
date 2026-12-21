@@ -47,7 +47,7 @@ const EXPECTED_IDS = [
   16900, 16902, 16904, 16905, 16906,
   21600, 21601, 21603, 21606, 21610,
   23100,
-  23660, 23661, 23690,
+  23660, 23661,
 ];
 
 function fillFields(fields, src) {
@@ -268,11 +268,15 @@ async function main(t) {
     d101 = read.response.decoded.p2a3ss_list.find((x) => x.d2u3n_id === 101);
     assert.equal(d101.i2s3_daily, 1);
 
-    const sweep = await call(16824, { d2u3n_id: 101, g2u3ard: 1010003 });
+    // 未通关的 1010003 不允许直接扫荡
+    const badSweep = await call(16824, { d2u3n_id: 101, g2u3ard: 1010003 });
+    assert.equal(badSweep.response.decoded.c2o3de, 0);
+
+    const sweep = await call(16824, { d2u3n_id: 101, g2u3ard: 1010002 });
     assert.equal(sweep.response.decoded.c2o3de, 1);
     read = await call(16800);
     d101 = read.response.decoded.p2a3ss_list.find((x) => x.d2u3n_id === 101);
-    assert.equal(d101.g2u3ard, 1010003);
+    assert.equal(d101.g2u3ard, 1010002);
     assert.equal(d101.f2r3ee_mop_num, 1);
     assert.equal(d101.g2o3ld_mop_num, 0);
     assert.equal(d101.b2a3ttle_times, 3);
@@ -430,16 +434,11 @@ async function main(t) {
     assert.equal(read.response.decoded.wave, 1);
     assert.equal(read.response.decoded.reward.find((r) => r.id === 1).state, 1);
 
-    const logRead = await call(23690, { act_id: 10011250 });
-    assert.equal(logRead.response.decoded.self_log.length, 1);
-    assert.equal(logRead.response.decoded.self_log[0].val, Math.min(32767, hurt1));
-
+    // 23690 已归还 act-core-c（新春红包抽奖查询），不再由 battle/boss.js 注册
     const attack2 = await call(23661, { act_id: 10011250, boss_id: read.response.decoded.boss_list[0].boss_id, aid_list: [{ aid_hero_id: 1, aid_pos: 1 }] });
     assert.equal(attack2.response.decoded.code, 1);
     const hurt2 = parseI64(attack2.response.decoded.hurt);
     assert.ok(hurt2 > hurt1, `2nd boss attack should accumulate damage (${hurt2} > ${hurt1})`);
-    const logRead2 = await call(23690, { act_id: 10011250 });
-    assert.equal(logRead2.response.decoded.self_log.length, 2);
   });
 
   await t.test("全服多玩家战报：16806 与 15904 共享 __xk_world_system__.xkWorldDb 且每关上限 10 条（低战力优先）", async () => {
@@ -587,7 +586,6 @@ async function main(t) {
     snapshot21606 = (await call(21606)).response.decoded;
     snapshot16900 = (await call(16900)).response.decoded;
     snapshot23660 = (await call(23660, { act_id: 10011250 })).response.decoded;
-    snapshot23690 = (await call(23690, { act_id: 10011250 })).response.decoded;
 
     assertNoHandlerErrors();
 
@@ -638,7 +636,6 @@ async function main(t) {
       p21606: await freshCall(21606),
       p16900: await freshCall(16900),
       p23660: await freshCall(23660, { act_id: 10011250 }),
-      p23690: await freshCall(23690, { act_id: 10011250 }),
     };
     assert.deepEqual(fresh.p16800, snapshot16800);
     assert.deepEqual(fresh.p16850, snapshot16850);
@@ -650,7 +647,6 @@ async function main(t) {
     assert.deepEqual(fresh.p21606, snapshot21606);
     assert.deepEqual(fresh.p16900, snapshot16900);
     assert.deepEqual(fresh.p23660, snapshot23660);
-    assert.deepEqual(fresh.p23690, snapshot23690);
     for (const [, st] of freshDispatch.stats) assert.equal(st.errors, 0);
     session = oldSession;
   });

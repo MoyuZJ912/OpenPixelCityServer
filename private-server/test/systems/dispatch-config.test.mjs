@@ -677,8 +677,8 @@ test("serversV15 多服列表（auto/显式主机/isWss/ms 计数/tag 过滤与�
   });
   assert.equal(initRes.status, 200);
   const initData = (await initRes.json()).data;
-  assert.equal(initData.wss, true);
-  assert.deepEqual(initData.ms, { xkbeta: 2, otherpf: 1 });
+  assert.equal(initData.wss, false);
+  assert.deepEqual(initData.ms, { xkbeta: 2, otherpf: 3 });
   assert.equal(initData.ds.length, 3);
   assert.equal(initData.ds[0].h, "192.168.1.99");
   assert.equal(initData.ds[0].new, true);

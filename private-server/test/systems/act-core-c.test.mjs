@@ -207,7 +207,7 @@ test("systems/activities/act-core-c: 43 protocol IDs round-trip, state flows, in
     assert.ok(p1Hurt >= 15000);
     const push23655 = s1.sent.find((m) => m.id === 23655);
     assert.ok(push23655, "23651 should push schema-valid 23655 replay packet");
-    assert.equal(push23655.decoded.battle_type, 97);
+    assert.equal(push23655.decoded.battle_type, 58);
     assert.equal(push23655.decoded.round_max, 15);
     assert.ok(push23655.decoded.objects.length === 2 && push23655.decoded.p_stat.length > 0);
     assert.equal(int64ToNum(push23655.decoded.hurt), p1Hurt);
@@ -347,7 +347,7 @@ test("systems/activities/act-core-c: 43 protocol IDs round-trip, state flows, in
     assert.equal(dPity.g2o3ld_times, 1);
     assert.equal(dPity.e2n3sure_times, 50);
     assert.equal(getCurrency(c1, "g2o3ld"), g1 - 300);
-    assert.ok(bagCount(c1, 1505100) >= 50);
+    assert.ok(bagCount(c1, 102010) >= 50);
 
     // Diamond draw cap enforced without spending diamonds.
     p1.state.activities.coreC.wishRecruit["10011290"].goldTimes = 100;

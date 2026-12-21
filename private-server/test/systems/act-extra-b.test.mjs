@@ -273,7 +273,7 @@ test("systems/activities/act-extra-b: 48 protocols registration, round-trip, sta
     assert.equal(atkRes.decoded.code, 1);
     const atkPush32002 = atkRes.pushes.find((p) => p.id === 32002);
     assert.ok(atkPush32002, "expected 32002 push for p2");
-    assert.equal(atkPush32002.decoded.objects[1].h2e3ros[0].m2t3ype, 0, "expected real defender hero unit (not monster)");
+    assert.equal(atkPush32002.decoded.objects[1].h2e3ros[0].m2t3ype, 1, "client zhsgd.initSizeHeros expects m2t3ype=1");
     assert.notEqual(toNum(atkPush32002.decoded.replay_id, 0), toNum(push32002.decoded.replay_id, 0), "expected distinct replay IDs");
     assert.ok(s1.sent.some((m) => m.id === 32011 && m.decoded.code === 1), "expected live 32011 defense-log push to online defender s1");
 

@@ -133,9 +133,8 @@ test("systems/recruit: 圣物子页 12720-12722", async (t) => {
     assert.ok(single.decoded.color >= 1);
     assert.ok(single.pushes.some((p) => p.id === 11101), "应推送 11101 玩家信息");
     assert.ok(single.pushes.some((p) => p.id === 11303), "应推送 11303 背包变化");
-    const notice = single.pushes.find((p) => p.id === 11311);
-    assert.ok(notice, "应推送 11311 奖励提示");
-    assert.equal(notice.decoded.t2y3pe, 1);
+    // 客户端 bc1p12721s 直接从 12721.reward 弹结算框，不再重复推送 11311(t2y3pe=1)
+    assert.equal(single.pushes.find((p) => p.id === 11311), undefined);
 
     const beforeTen = bagCount(core(), KEY_ID);
     const ten = await call(12721, { t2i3mes: 10 });
@@ -169,9 +168,6 @@ test("systems/recruit: 圣物子页 12720-12722", async (t) => {
       const red = r.decoded.reward.find((x) => redPoolSet.has(x.item_id));
       assert.ok(red, "保底奖励应来自红色圣物碎片池");
       assert.equal(red.item_num, 50, "红色圣物碎片应一次给 50 个");
-      const notice = r.pushes.find((p) => p.id === 11311);
-      assert.ok(notice);
-      assert.ok(notice.decoded.l2i3st.some((x) => x.b2a3se_id === red.item_id));
     }
     noErrors();
   });

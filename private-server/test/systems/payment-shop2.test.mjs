@@ -389,6 +389,24 @@ test("23100/23101/23104：战令分桶、付费门槛、等级/天数进度与 2
   assert.equal(fund2.reply.l2i3st[0].i2s3_charge, 1);
   assert.ok(fund2.reply.l2i3st[0].s2c3hedule >= 1 && fund2.reply.l2i3st[0].s2c3hedule <= 30);
 
+  // 名门战令（601, mapping=3）：进度随官职/领地等级 officer.level 同步，可正常领奖 60101
+  const officerLive = env.store.getPlayer(player.id);
+  officerLive.state.economy = officerLive.state.economy || {};
+  officerLive.state.economy.officer = { level: 2, progress: {}, claimed: {} };
+  env.store.savePlayer(officerLive);
+  const fameRead = await call(env, client, 23100, { t2y3pe: 601 });
+  assert.equal(fameRead.reply.t2y3pe, 601);
+  assert.equal(fameRead.reply.s2c3hedule, 2, "601 进度应动态取 officer.level");
+  const fameItemBefore = bagCount(env, player, 20210100);
+  const fameClaim = await call(env, client, 23101, {
+    t2y3pe: 601,
+    n2o3rmal: [{ i2d: 60101 }],
+    c2h3arge: [],
+  });
+  assert.equal(fameClaim.reply.c2o3de, 1);
+  assert.deepEqual(fameClaim.reply.n2o3rmal, [{ i2d: 60101 }]);
+  assert.equal(bagCount(env, player, 20210100), fameItemBefore + 5);
+
   // 23103 推送：16802 通关推进映射到该副本的战令桶
   const idx = configIndex(config);
   const pushes = [];
@@ -513,7 +531,7 @@ test("23800-23806/23809/23810 好友分享：周期计数、奖励门槛、组�
   const team = await call(env, client, 23806, { i2d: 1 });
   assert.equal(team.reply.r2e3s, 1);
   const teamDup = await call(env, client, 23806, { i2d: 1 });
-  assert.equal(teamDup.reply.r2e3s, 1);
+  assert.equal(teamDup.reply.r2e3s, 0);
   const teamList = await call(env, client, 23805, {});
   assert.deepEqual(teamList.reply.l2i3st, [{ i2d: 1 }]);
 

@@ -455,7 +455,20 @@ test("fhall-ext overview, fast produce, collect all, auto-assign & remove heroes
   const ov = await call(env, live, 13419, {});
   assert.equal(ov.free_count, 2);
   const producedItemId = ov.data[0].output[0].item_id;
-  assert.equal((await call(env, live, 13420, {})).c2o3de, 1);
+  // 给 1001 级建筑并塞入临界经验，验证 13420 快速生产真正结算 player.level 而非只让前端动画误报
+  live.level = 1;
+  core.currency.e2x3p = 1490;
+  city.buildings.push({
+    uid: 2, id: 1001, level: 1, state: 8, pos_x: 12, pos_y: 12, dir: 0,
+    output_tick: pastSec, prosperity: 80, heroes: [],
+  });
+  env.store.savePlayer(live);
+  const fastReply = await call(env, live, 13420, {});
+  assert.equal(fastReply.c2o3de, 1);
+  assert.equal(fastReply.level, 1, "13420 回包 level 应为加经验前等级，供前端与 goods 叠加动画");
+  assert.equal(fastReply.exp, 1490, "13420 回包 exp 应取真实 core.currency.e2x3p");
+  assert.ok(fastReply.goods.some((g) => g.item_id === 4 && g.num > 0), "13420 应产出主角经验");
+  assert.ok(env.store.getPlayer(p.id).level > 1, "13420 必须真正提升玩家等级");
   assert.equal((await call(env, live, 13421, {})).c2o3de, 1);
   assert.ok((await call(env, live, 13422, { item_id: producedItemId })).data.length >= 1);
   assert.ok(Array.isArray((await call(env, live, 13423, {})).data));
@@ -560,6 +573,8 @@ test("missing handlers: chat shares, friend gifts, arena ext, kfdan buy, union d
   assert.equal((await call(env, liveA2, 21714, { t2i3mes: 2 })).c2o3de, 1);
 
   // Union dungeon (22021 -> 22022 -> 22024 -> 22022 kill -> 22025 -> 22026 -> 22027)
+  ensureCore(liveA2, config).core.f2c = 20000;
+  env.store.savePlayer(liveA2);
   await call(env, liveA2, 15303, { n2a3me: "副本公会", b2o3ard: "", t2y3pe: 0, l2e3v: 1, f2l3ag_id: 1 });
   const dun0 = await call(env, liveA2, 22021, {});
   assert.equal(dun0.c2u3r_id, 1);
