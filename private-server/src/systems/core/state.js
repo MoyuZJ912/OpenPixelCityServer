@@ -92,8 +92,18 @@ export function nowSec() {
   return Math.floor(Date.now() / 1000);
 }
 
+const TZ_OFFSET_SEC = 8 * 3600;
+
 export function todayKey(sec = nowSec()) {
-  return new Date(sec * 1000).toISOString().slice(0, 10);
+  return new Date((Math.floor(sec) + TZ_OFFSET_SEC) * 1000).toISOString().slice(0, 10);
+}
+
+export function weekKey(sec = nowSec()) {
+  const d = new Date((Math.floor(sec) + TZ_OFFSET_SEC) * 1000);
+  const offset = (d.getUTCDay() + 6) % 7;
+  d.setUTCHours(0, 0, 0, 0);
+  d.setUTCDate(d.getUTCDate() - offset);
+  return d.toISOString().slice(0, 10);
 }
 
 export function toInt(v, fallback = 0) {
@@ -149,25 +159,21 @@ export function itemClass(config, baseId) {
   return item ? toInt(item.c2l3ass, 0) : 0;
 }
 
-// 物品配置 class → 客户端背包页签类型（bc1ezSezrfBagType：1 货币/2 普通/3 礼包/4 碎片/5 装备/...）
+// 物品配置 class → 客户端背包页签类型（真实客户端 bc1ezSezrfBagType：
+// 1=普通(含礼包/碎片/符文/神兽蛋/装扮/材料，客户端内部按 class 分流到子 Map)
+// 2=装备(class 5)、10=魔石(30)、11=兽印(31/32)、12=虚空装备(33)、13=塔防装备(34)、14=塔防宝石(35)、15=塔防道具(36)）
 export function bagTypeForBase(baseId, config) {
   const cls = itemClass(config, baseId);
   switch (cls) {
-    case 1: return 1;
-    case 2: return 2;
-    case 3: return 3;
-    case 4:
-    case 18:
-    case 19: return 4;
-    case 5:
-    case 6:
-    case 33:
-    case 34: return 5;
-    case 7:
-    case 8:
-    case 23:
-      return 7;
-    default: return 2;
+    case 5: return 2;
+    case 30: return 10;
+    case 31:
+    case 32: return 11;
+    case 33: return 12;
+    case 34: return 13;
+    case 35: return 14;
+    case 36: return 15;
+    default: return 1;
   }
 }
 
@@ -574,7 +580,7 @@ export function syncPlayerFc(core, config) {
   }
   const prevFc = Math.max(0, fromInt64(core.f2c, 0));
   const prevMax = Math.max(0, fromInt64(core.maxFc, 0));
-  const nextFc = sum > 0 ? sum : prevFc;
+  const nextFc = sum > 0 ? Math.max(prevFc, sum) : prevFc;
   const nextMax = Math.max(prevMax, nextFc);
   const changed = nextFc !== prevFc || nextMax !== prevMax;
   if (nextFc !== prevFc) core.f2c = nextFc;
@@ -597,6 +603,9 @@ export function addCurrency(core, nameOrId, amount) {
   const prev = toInt(cur[name], 0);
   const next = prev + n;
   cur[name] = next < 0 ? 0 : next;
+  if (name === "v2i3p_exp") {
+    core.vipExp = Math.max(0, toInt(core.vipExp, 0) + n);
+  }
   return true;
 }
 
@@ -615,11 +624,11 @@ export function consumeCurrency(core, nameOrId, amount) {
 
 // ---------- 奖励解析 / 发放 ----------
 
-/** 解析 "{2,1000},{34,30}" 这类奖励串 */
+/** 解析 "{2,1000},{34,30}" 或 "{1,0.5}" 这类奖励/效率串（支持小数）。 */
 export function parseGain(str) {
   const out = [];
   if (typeof str !== "string") return out;
-  const re = /\{\s*(-?\d+)\s*,\s*(-?\d+)\s*\}/g;
+  const re = /\{\s*(-?\d+)\s*,\s*(-?\d+(?:\.\d+)?)\s*\}/g;
   let m;
   while ((m = re.exec(str))) out.push({ id: Number(m[1]), num: Number(m[2]) });
   return out;
@@ -784,29 +793,31 @@ export function pushRewardTip(ctx, rewards, type = 1) {
   }
 }
 
-/** 检查并扣除一组 {id, num}（货币或物品），失败不改状态。 */
+/** 检查并扣除一组 {id, num}（货币或物品），先按 id 聚合再校验，失败不改状态。 */
 export function consumeRewards(core, rewards, config) {
-  const list = [];
+  const totals = new Map();
   for (const rw of rewards || []) {
-    const id = toInt(rw.id, 0);
-    const num = toInt(rw.num, 0);
+    const id = toInt(rw && (rw.id ?? rw.base_id ?? rw.b2a3se_id), 0);
+    const num = toInt(rw && (rw.num ?? rw.n2u3m), 0);
     if (id <= 0 || num <= 0) continue;
-    list.push({ id, num });
+    totals.set(id, (totals.get(id) || 0) + num);
   }
-  // 先检查
-  for (const rw of list) {
-    if (CURRENCY_NAMES[rw.id]) {
-      if (toInt(core.currency[CURRENCY_NAMES[rw.id]], 0) < rw.num) return false;
-    } else if (bagCount(core, rw.id) < rw.num) {
+  if (totals.size === 0) return true;
+  // 先校验聚合后的总量
+  for (const [id, need] of totals) {
+    if (CURRENCY_NAMES[id]) {
+      if (toInt(core.currency[CURRENCY_NAMES[id]], 0) < need) return false;
+    } else if (bagCount(core, id) < need) {
       return false;
     }
   }
   // 再扣除
-  for (const rw of list) {
-    if (CURRENCY_NAMES[rw.id]) {
-      core.currency[CURRENCY_NAMES[rw.id]] = toInt(core.currency[CURRENCY_NAMES[rw.id]], 0) - rw.num;
-    } else {
-      removeBagByBase(core, rw.id, rw.num);
+  for (const [id, need] of totals) {
+    if (CURRENCY_NAMES[id]) {
+      const name = CURRENCY_NAMES[id];
+      core.currency[name] = Math.max(0, toInt(core.currency[name], 0) - need);
+    } else if (!removeBagByBase(core, id, need)) {
+      return false;
     }
   }
   return true;

@@ -48,11 +48,13 @@ export function playerInfo(ctx) {
   const cur = core.currency;
   const profile = core.profile;
   const account = ctx.account || {};
-  const uidNum = /^\d+$/.test(String(account.uid || "")) ? Number(account.uid) : 0;
+  const rawUidNum = /^\d+$/.test(String(account.uid || "")) ? Number(account.uid) : 0;
+  const uidNum = rawUidNum > 2147483647 ? ((rawUidNum % 2000000000) || 1) : rawUidNum;
   const social = p.state?.social || {};
   const guildId = toInt(social.guildId, 0);
   const guildName = String(social.guildName || core.guildName || "");
   const guildPost = toInt(social.guildPost, 0);
+  const swornTeamId = toInt(p.state?.socialExt?.sworn?.teamId ?? social.swornTeamId, 0);
   const out = {
     p2l3ayer_id: p.id,
     n2a3me: p.name,
@@ -86,7 +88,7 @@ export function playerInfo(ctx) {
     c2h3arge_gold: toInt(core.chargeGold, 0),
     j2a3de: toInt(cur.j2a3de, 0),
     v2i3p_lev: toInt(core.vipLev, 0),
-    v2i3p_exp: toInt(core.vipExp, 0),
+    v2i3p_exp: Math.max(toInt(core.vipExp, 0), toInt(cur.v2i3p_exp, 0)),
     s2t3ar_coin: toInt(cur.s2t3ar_coin, 0),
     o2f3ficer: Math.max(1, toInt(p?.state?.economy?.officer?.level, 1)),
     w2a3r_gain: toInt(cur.w2a3r_gain, 0),
@@ -107,7 +109,7 @@ export function playerInfo(ctx) {
     o2b3_coin: toInt(cur.o2b3_coin, 0),
     s2u3n_coin: toInt(cur.s2u3n_coin, 0),
     u2n3ion_coin: toInt(cur.u2n3ion_coin, 0),
-    sworn_team_id: "0~0",
+    sworn_team_id: swornTeamId > 0 ? `0~${swornTeamId}` : "0~0",
     wood: toInt(cur.wood, 0),
     prosperity: effectiveProsperity(p, cur),
     city_exp: toInt(cur.city_exp, 0),
@@ -210,7 +212,7 @@ export function saveSetting(ctx) {
   if (setting.length > 8192) return { c2o3de: 0, m2s3g: "设置内容过长" };
   r.core.profile.settings = setting;
   saveIf(ctx, true);
-  return { c2o3de: 0, m2s3g: "ok" };
+  return { c2o3de: 1, m2s3g: "ok" };
 }
 
 // 11705 形象列表

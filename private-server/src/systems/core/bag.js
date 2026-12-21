@@ -24,7 +24,7 @@ export function bagList(ctx) {
   if (!r) return null;
   if (r.changed) save(ctx, r.changed);
   const { core } = r;
-  const type = toInt(ctx.data.t2y3pe, 2);
+  const type = toInt(ctx.data.t2y3pe, 1);
   const list = core.bag.items
     .filter((it) => bagTypeForBase(toInt(it.b2a3se_id, 0), ctx.config) === type)
     .map(bagItemView);
@@ -128,14 +128,20 @@ export function useItem(ctx) {
     const nextStar = Math.min(maxStar, curStar + num);
     const usedNum = nextStar - curStar;
     ext.fashions[heroKey][String(fashionId)] = nextStar;
+    const changedHeroes = [];
     for (const h of core.heroes?.list || []) {
       if (toInt(h.b2a3se_id, 0) === heroBaseId && toInt(h.f2a3shion_id, 0) === 0) {
         h.f2a3shion_id = fashionId;
+        changedHeroes.push(h);
       }
+    }
+    if (changedHeroes.length && typeof ctx.send === "function") {
+      ctx._pendingSkinHeroes = changedHeroes;
     }
     num = usedNum;
   } else if (toInt(cfg.c2l3ass, 0) === 10 && toInt(cfg.s2u3bclass, 0) === 1) {
-    // 特殊聊天气泡激活道具（60001046/60002046 等）
+    // 特殊聊天气泡激活道具（60001046/60002046 等）：单次最多消耗 1
+    num = 1;
     const p = core.profile || (core.profile = {});
     const bubbles = Array.isArray(p.ownedBubbles) ? p.ownedBubbles : (p.ownedBubbles = []);
     if (!bubbles.some((x) => toInt(x.b2u3bble_id, 0) === base)) {
@@ -144,25 +150,31 @@ export function useItem(ctx) {
       return { c2o3de: 0, m2s3g: "该聊天气泡已激活" };
     }
   } else if (toInt(cfg.c2l3ass, 0) === 7) {
-    // 装扮类道具（class=7）：按 i4t5em_cfg.s2u3bclass 分发（1=气泡、2=称号、3=头像框）
+    // 装扮类道具（class=7）：按 i4t5em_cfg.s2u3bclass 分发（1=气泡、2=称号、3=头像框），已拥有拒绝且单次仅消耗 1
+    num = 1;
     const p = core.profile || (core.profile = {});
     const now = nowSec();
     const unlockTimed = (key, idKey) => {
       const list = Array.isArray(p[key]) ? p[key] : (p[key] = []);
-      if (!list.some((x) => toInt(x[idKey], 0) === base)) list.push({ [idKey]: base, t2i3me: now });
+      if (list.some((x) => toInt(x[idKey], 0) === base)) return false;
+      list.push({ [idKey]: base, t2i3me: now });
+      return true;
     };
     const sub = toInt(cfg.s2u3bclass, 0);
     const label = `${cfg.n2a3me || ""}${cfg.d2e3sc || ""}`;
-    if (sub === 1) unlockTimed("ownedBubbles", "b2u3bble_id");
-    else if (sub === 2) unlockTimed("ownedTitles", "t2i3tle_id");
-    else if (sub === 3) unlockTimed("ownedFrames", "f2r3ame_id");
-    else if (label.includes("气泡")) unlockTimed("ownedBubbles", "b2u3bble_id");
-    else if (label.includes("头像框")) unlockTimed("ownedFrames", "f2r3ame_id");
-    else if (label.includes("称号")) unlockTimed("ownedTitles", "t2i3tle_id");
+    let okUnlock = true;
+    if (sub === 1) okUnlock = unlockTimed("ownedBubbles", "b2u3bble_id");
+    else if (sub === 2) okUnlock = unlockTimed("ownedTitles", "t2i3tle_id");
+    else if (sub === 3) okUnlock = unlockTimed("ownedFrames", "f2r3ame_id");
+    else if (label.includes("气泡")) okUnlock = unlockTimed("ownedBubbles", "b2u3bble_id");
+    else if (label.includes("头像框")) okUnlock = unlockTimed("ownedFrames", "f2r3ame_id");
+    else if (label.includes("称号")) okUnlock = unlockTimed("ownedTitles", "t2i3tle_id");
     else {
       const icons = Array.isArray(p.ownedIcons) ? p.ownedIcons : (p.ownedIcons = []);
-      if (!icons.includes(String(base))) icons.push(String(base));
+      if (icons.includes(String(base))) okUnlock = false;
+      else icons.push(String(base));
     }
+    if (!okUnlock) return { c2o3de: 0, m2s3g: "该装扮已激活" };
   } else if (toInt(cfg.c2l3ass, 0) === 24) {
     // 挂机时长资源包（class=24）：按 m4a5in_guard_cfg[3] 当前关卡挂机分钟产出计算
     // sub=1 金币(id=2)、sub=2 英雄经验(id=3)、sub=3 金币+英雄经验
@@ -219,10 +231,24 @@ export function useItem(ctx) {
     } catch { /* ignore */ }
   }
   pushPlayerLevelUp(ctx, lvResult);
+  if (Array.isArray(ctx._pendingSkinHeroes) && ctx._pendingSkinHeroes.length && typeof ctx.send === "function") {
+    const updated = ctx._pendingSkinHeroes;
+    delete ctx._pendingSkinHeroes;
+    try {
+      ctx.send(12002, {
+        f2l3ag: 1,
+        l2i3st: updated.map((h) => ({
+          i2d: toInt(h.i2d, 0),
+          b2a3se_id: toInt(h.b2a3se_id, 0),
+          f2a3shion_id: toInt(h.f2a3shion_id, 0),
+        })),
+      });
+    } catch { /* ignore */ }
+  }
   return { c2o3de: 1, m2s3g: "使用成功" };
 }
 
-// 11312 查询某个 base_id 的持有数量
+// 11312 查询道具数量 / class=24 挂机时长资源包收益预览
 export function itemCount(ctx) {
   const r = need(ctx);
   if (!r) return { c2o3de: 0, m2s3g: "未进入角色", i2d: 0, items: [] };
@@ -230,11 +256,32 @@ export function itemCount(ctx) {
   if (r.changed) save(ctx, r.changed);
   const base = toInt(ctx.data.i2d, 0);
   if (base <= 0) return { c2o3de: 0, m2s3g: "缺少道具 id", i2d: 0, items: [] };
-  let total = 0;
+  const cfg = itemConfig(ctx.config, base);
+  if (cfg && toInt(cfg.c2l3ass, 0) === 24) {
+    const sub = toInt(cfg.s2u3bclass, 0);
+    const m = String(cfg.n2a3me || "").match(/(\d+)\s*小时/);
+    const hours = m ? toInt(m[1], 0) : (base % 100);
+    const guardCfg = readConfig(ctx.config, "m4a5in_guard_cfg");
+    const guardTable = guardCfg && guardCfg["3"] && typeof guardCfg["3"] === "object" ? guardCfg["3"] : {};
+    const curGuard = toInt(ctx.player?.state?.battle?.mainline?.guard, 0) || 101001;
+    const row = guardTable[String(curGuard)] || guardTable["101001"];
+    const perMin = new Map();
+    if (row) {
+      for (const raw of [row.h2a3ng_up_normal, row.build_hang_up]) {
+        for (const g of parseGain(typeof raw === "string" ? raw : "")) {
+          if (g.id > 0 && g.num > 0) perMin.set(g.id, (perMin.get(g.id) || 0) + g.num);
+        }
+      }
+    }
+    const totalMinutes = Math.max(0, hours) * 60;
+    const items = [];
+    if (sub === 1 || sub === 3) items.push({ k: 2, v: Math.floor((perMin.get(2) || 0) * totalMinutes) });
+    if (sub === 2 || sub === 3) items.push({ k: 3, v: Math.floor((perMin.get(3) || 0) * totalMinutes) });
+    return { c2o3de: 1, m2s3g: "ok", i2d: base, items: items.length > 0 ? items : [{ k: 2, v: 0 }] };
+  }
   const items = [];
   for (const it of core.bag.items) {
     if (toInt(it.b2a3se_id, 0) !== base) continue;
-    total += toInt(it.n2u3m, 0);
     items.push({ k: toInt(it.i2d, 0), v: toInt(it.n2u3m, 0) });
   }
   return {

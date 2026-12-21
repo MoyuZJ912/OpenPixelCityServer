@@ -108,9 +108,12 @@ export function registerCollectionExt(dispatch, { protocol }) {
         const targetStar = cur ? toNum(cur.s2t3ar, 0) + 1 : 0;
         const row = tbl[String(targetStar)];
         if (!row) return safeReply(protocol, 12901, { c2o3de: 0, m2s3g: "已达最高星级", i2d: id, s2t3ar: cur?.s2t3ar || 0, t2r3ammels_change_list: [] });
-        const reqItems = Array.isArray(ctx.data?.i2t3em_list) && ctx.data.i2t3em_list.length > 0
-          ? ctx.data.i2t3em_list.map((x) => ({ id: toNum(x?.i2t3em_id, 0), num: toNum(x?.n2u3m, 0) }))
-          : parseGoodsStr(row.l2o3ss);
+        const cfgCosts = parseGoodsStr(row.l2o3ss);
+        const reqItems = cfgCosts.length > 0
+          ? cfgCosts
+          : (Array.isArray(ctx.data?.i2t3em_list)
+            ? ctx.data.i2t3em_list.map((x) => ({ id: toNum(x?.i2t3em_id, 0), num: toNum(x?.n2u3m, 0) })).filter((x) => x.id > 0 && x.num > 0)
+            : []);
         if (reqItems.length > 0 && !spendItems(ctx, reqItems)) {
           return safeReply(protocol, 12901, { c2o3de: 0, m2s3g: "藏品碎片不足", i2d: id, s2t3ar: cur?.s2t3ar || 0, t2r3ammels_change_list: [] });
         }

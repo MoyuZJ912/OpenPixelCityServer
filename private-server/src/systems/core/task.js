@@ -287,6 +287,7 @@ export function claimGuideTask(ctx) {
     ctx.reply(response);
     if (typeof ctx.send === "function") ctx.send(16030, nextView);
     pushPlayerInfo(ctx);
+    pushBagRewardsDiff(ctx, core, rewards);
     pushPlayerLevelUp(ctx, lvResult);
     pushRewardTip(ctx, rewards, 1);
     syncGuideTriggers(ctx);
@@ -294,10 +295,32 @@ export function claimGuideTask(ctx) {
   }
   if (typeof ctx.send === "function") ctx.send(16030, nextView);
   pushPlayerInfo(ctx);
+  pushBagRewardsDiff(ctx, core, rewards);
   pushPlayerLevelUp(ctx, lvResult);
   pushRewardTip(ctx, rewards, 1);
   syncGuideTriggers(ctx);
   return response;
+}
+
+function pushBagRewardsDiff(ctx, core, rewards) {
+  if (!ctx || typeof ctx.send !== "function" || !core || !Array.isArray(rewards) || !rewards.length) return;
+  try {
+    const ids = new Set();
+    for (const rw of rewards) {
+      const id = toInt(rw && (rw.id ?? rw.b2a3se_id ?? rw.base_id), 0);
+      if (id > 0 && !CURRENCY_NAMES[id]) ids.add(id);
+    }
+    if (!ids.size) return;
+    const byType = new Map();
+    for (const it of core.bag?.items || []) {
+      const bid = toInt(it && it.b2a3se_id, 0);
+      if (!ids.has(bid)) continue;
+      const t = bagTypeForBase(bid, ctx.config);
+      if (!byType.has(t)) byType.set(t, []);
+      byType.get(t).push(bagItemView(it));
+    }
+    for (const [t, list] of byType) ctx.send(11303, { t2y3pe: t, l2i3st: list });
+  } catch { /* ignore */ }
 }
 
 /**
@@ -311,7 +334,11 @@ export function recordMainTaskEvent(ctx, type, value = 1, opts = {}) {
   const t = toInt(type, 0);
   const raw = value === undefined ? 1 : toInt(value, 0);
   let changed = r.changed;
-  if (refreshMainTaskDerived(ctx, { save: false })) changed = true;
+  let viewChanged = false;
+  if (refreshMainTaskDerived(ctx, { save: false })) {
+    changed = true;
+    viewChanged = true;
+  }
   if (!core.tasks.guide.counters || typeof core.tasks.guide.counters !== "object") {
     core.tasks.guide.counters = {};
     changed = true;
@@ -326,7 +353,6 @@ export function recordMainTaskEvent(ctx, type, value = 1, opts = {}) {
     changed = true;
   }
   const task = currentMainTask(ctx, core);
-  let viewChanged = false;
   const taskFilter = toInt(opts.taskId, 0);
   if (task && task.type === t && opts.skipTask !== true && (!taskFilter || task.id === taskFilter)) {
     const target = task.target;
@@ -416,8 +442,9 @@ export function claimActivityTask(ctx) {
   }
   const lvResult = gotPlayerExp ? applyPlayerLevelUp(ctx.player, core, ctx.config) : null;
   save(ctx, true);
+  pushPlayerInfo(ctx);
+  pushBagRewardsDiff(ctx, core, allRewards);
   if (lvResult && lvResult.leveledUp) {
-    pushPlayerInfo(ctx);
     pushPlayerLevelUp(ctx, lvResult);
   }
   pushRewardTip(ctx, allRewards, 1);

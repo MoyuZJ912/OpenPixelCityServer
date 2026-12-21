@@ -100,7 +100,7 @@ export function accumulatedProduction(t, city, b, now) {
   return { snap, items, cycles };
 }
 
-function capByWarehouse(ctx, t, city, items) {
+export function capByWarehouse(ctx, t, city, items) {
   const r = ensureCore(ctx.player, ctx.config);
   if (!r) return items;
   const limits = warehouseLimitMap(t, city);
@@ -337,9 +337,15 @@ export function opHeroList(ctx) {
   const t = tables(ctx.config);
   const def = buildingDef(t, b.id);
   const map = stationedMap(city);
-  const heros = [];
+  const bestByBase = new Map();
   for (const h of coreR.core.heroes.list || []) {
     const baseId = toInt(h.b2a3se_id, 0);
+    if (baseId <= 0) continue;
+    const prev = bestByBase.get(baseId);
+    if (!prev || toInt(h.s2t3ar, 1) > toInt(prev.s2t3ar, 1)) bestByBase.set(baseId, h);
+  }
+  const heros = [];
+  for (const [baseId, h] of bestByBase) {
     const station = map.get(baseId);
     let state = 1;
     let archUid = 0;
@@ -354,7 +360,7 @@ export function opHeroList(ctx) {
       star,
       skill_id: sl.skillId,
       skill_lv: sl.skillLv,
-      add_rate: star * 100,
+      add_rate: toInt(sl.produceAdd, 0) || star * 100,
       state,
       arch_uid: archUid,
       skin_id: toInt(h.f2a3shion_id, 0),
@@ -363,7 +369,7 @@ export function opHeroList(ctx) {
   return { c2o3de: 1, m2s3g: "ok", uid, heros };
 }
 
-function slotAllowed(t, buildId, pos, building, player) {
+export function slotAllowed(t, buildId, pos, building, player) {
   const slot = t.slots[String(10 * toInt(buildId, 0) + toInt(pos, 0))];
   if (!slot) return true;
   if (toInt(slot.bulid_lev, 0) > toInt(building.level, 0)) return false;
@@ -393,7 +399,9 @@ export function opHeroSet(ctx) {
   const heroByBase = new Map();
   for (const h of coreR.core.heroes.list || []) {
     const id = toInt(h.b2a3se_id, 0);
-    if (id > 0 && !heroByBase.has(id)) heroByBase.set(id, h);
+    if (id <= 0) continue;
+    const prev = heroByBase.get(id);
+    if (!prev || toInt(h.s2t3ar, 1) > toInt(prev.s2t3ar, 1)) heroByBase.set(id, h);
   }
   const req = Array.isArray(ctx.data.heros) ? ctx.data.heros : [];
   const entries = [];
@@ -419,10 +427,10 @@ export function opHeroSet(ctx) {
       hero_id: heroId,
       star: Math.max(1, toInt(hero.s2t3ar, 1)),
       red: 0,
-      skin_id: 0,
+      skin_id: toInt(hero.f2a3shion_id, 0),
     });
   }
-  const hadHeroes = buildingHeroes(b).some((h) => toInt(h.hero_id, 0) > 0);
+  const prevHeroCount = buildingHeroes(b).filter((h) => toInt(h.hero_id, 0) > 0).length;
   b.heroes = entries;
   const response = {
     c2o3de: 1,
@@ -436,8 +444,8 @@ export function opHeroSet(ctx) {
     building: b,
     def,
     after: () => {
-      if (!hadHeroes && entries.length > 0) {
-        try { recordProgressionEvent(ctx, 79, 1); } catch { /* ignore */ }
+      if (entries.length > prevHeroCount) {
+        try { recordProgressionEvent(ctx, 79, entries.length - prevHeroCount); } catch { /* ignore */ }
       }
     },
   });
@@ -451,6 +459,7 @@ export function opHeroRemove(ctx) {
   if (!city) return failWith(ctx, heroId, "未进入主城", { hero_id: heroId });
   const now = nowOf(ctx);
   let removedFrom = 0;
+  let removedBuilding = null;
   let removed = false;
   for (const b of [...(city.buildings || []), ...(city.packed || [])]) {
     const list = buildingHeroes(b);
@@ -459,11 +468,12 @@ export function opHeroRemove(ctx) {
       b.heroes = next;
       removed = true;
       removedFrom = toInt(b.uid, 0);
+      if (city.buildings.includes(b)) removedBuilding = b;
     }
   }
   if (!removed) return failWith(ctx, heroId, "英雄未进驻", { hero_id: heroId });
   const response = { c2o3de: 1, m2s3g: "ok", uid: removedFrom, hero_id: heroId };
-  return okResult(ctx, city, now, response, { playerInfo: false });
+  return okResult(ctx, city, now, response, { building: removedBuilding || undefined, playerInfo: false });
 }
 
 export default {

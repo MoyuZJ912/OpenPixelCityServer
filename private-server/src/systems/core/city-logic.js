@@ -711,7 +711,7 @@ export function opCancelWork(ctx) {
     const def = buildingDef(tables(ctx.config), b.id);
     return okResult(ctx, city, now, {
       c2o3de: 1, m2s3g: "ok", uid, state: 0,
-    }, { building: b, def, playerInfo: true, catalog: true });
+    }, { def, playerInfo: true, catalog: true });
   }
   b.state = from === ARCH_STATE.TO_REPAIR || from === 1 ? ARCH_STATE.TO_REPAIR : ARCH_STATE.USE;
   b.total_sec = 0;
@@ -832,7 +832,7 @@ export function opPack(ctx) {
   city.packed.push(b);
   return okResult(ctx, city, now, {
     c2o3de: 1, m2s3g: "ok", uid: toInt(b.uid, 0), id: toInt(b.id, 0),
-  }, { building: b, def, playerInfo: true });
+  }, { def, playerInfo: true });
 }
 
 export function opUnpack(ctx) {

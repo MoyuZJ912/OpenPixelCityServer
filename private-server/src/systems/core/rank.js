@@ -145,7 +145,7 @@ function calcCityProsperity(player) {
 }
 
 function calcCityOutputPerMin(player, config, itemId, now) {
-  const buildings = player?.state?.city?.buildings;
+  const buildings = player?.state?.battle?.city?.buildings || player?.state?.city?.buildings;
   if (!Array.isArray(buildings) || buildings.length === 0) return 0;
   const t = tables(config);
   let total = 0;
@@ -225,7 +225,7 @@ function calcPlayerSortVal(type, rec, config, rankDb, now) {
     case 102: return p ? calcCityOutputPerMin(p, config, 2, now) : 0;
     case 103: return p ? calcCityOutputPerMin(p, config, 3, now) : 0;
     case 104: return p ? calcCityOutputPerMin(p, config, 4, now) : 0;
-    case 105: return p ? calcCityOutputPerMin(p, config, 2, now) : 0;
+    case 105: return p ? calcCityOutputPerMin(p, config, 34, now) : 0;
     default: return fc;
   }
 }

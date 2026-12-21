@@ -289,7 +289,7 @@ function heroArchSummary(ctx) {
       byBase.set(baseId, {
         base_id: baseId,
         max_star: star,
-        arch_uid: toInt(stationed.get(baseId) || 0, 0),
+        arch_uid: toInt(stationed.get(baseId)?.uid ?? stationed.get(baseId) ?? 0, 0),
         skin_id: skin,
       });
     } else {
@@ -366,9 +366,11 @@ function fastProduceExec(ctx) {
   const t = tables(ctx.config);
   const lvRow = levelRow(t, b.id, Math.max(1, toInt(b.level, 0)));
   const prod = productionEntries(lvRow);
+  const produceSec = Math.max(60, toInt(lvRow?.produce_sec, 60));
+  const periodsPerHour = 3600 / produceSec;
   const rewards = prod
     .filter((p) => !id || p.id === id)
-    .map((p) => ({ id: p.id, num: Math.max(1, p.num * 60 * times) }));
+    .map((p) => ({ id: p.id, num: Math.max(1, Math.floor(p.num * periodsPerHour * times)) }));
   let lvResult = null;
   if (rewards.length > 0) {
     grantRewards(coreR.core, rewards, ctx.config);

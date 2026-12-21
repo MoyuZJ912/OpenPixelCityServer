@@ -123,12 +123,12 @@ function findStone(st, core, uid, gearId = 0) {
 
 function stoneAttrsOf(found) {
   const arr = found.isBag ? found.stone.e2x3attr : found.stone.exattr;
-  return Array.isArray(arr) ? arr.map((a) => ({ key: toNum(a.key, 0), val: toNum(a.val, 0) })) : [];
+  return Array.isArray(arr) ? arr.map((a) => ({ key: toNum(a.key ?? a.k, 0), val: toNum(a.val ?? a.v, 0) })) : [];
 }
 
 function setStoneAttrs(found, attrs) {
-  const norm = attrs.map((a) => ({ key: toNum(a.key, 0), val: toNum(a.val, 0) }));
-  if (found.isBag) found.stone.e2x3attr = norm;
+  const norm = attrs.map((a) => ({ key: toNum(a.key ?? a.k, 0), val: toNum(a.val ?? a.v, 0) }));
+  if (found.isBag) found.stone.e2x3attr = norm.map((a) => ({ k: a.key, v: a.val }));
   else found.stone.exattr = norm;
 }
 
@@ -140,7 +140,7 @@ function slotUnlockStar(config, pos) {
 function mergeOneStone(ctx, st, core, entry) {
   const baseId = toNum(entry?.base_id, 0);
   const rule = gearCfg(ctx.config, 8)?.[String(baseId)] || Object.values(stoneCfg(ctx.config, 3)).find((r) => r && toNum(r.b2a3se_id, 0) === baseId);
-  const ids = (Array.isArray(entry?.ids) ? entry.ids : []).map((x) => toNum(x?.id, 0)).filter((x) => x > 0);
+  const ids = [...new Set((Array.isArray(entry?.ids) ? entry.ids : []).map((x) => toNum(x?.id, 0)).filter((x) => x > 0))];
   if (!rule || ids.length === 0) return null;
   const needNum = Math.max(1, toNum(rule.n2u3m, 3));
   if (ids.length < needNum) return null;
@@ -151,7 +151,12 @@ function mergeOneStone(ctx, st, core, entry) {
   for (const it of items) removeBagItem(core, it.i2d, 1);
   const def = itemConfig(ctx.config, baseId);
   const attrs = rollStoneAttrs(ctx.config, st, toNum(def?.s2t3ar, 1));
-  const created = addBagItem(core, baseId, 1, ctx.config, { forceNew: true, allowOverflow: true, exattr: attrs, bind: 0 });
+  const created = addBagItem(core, baseId, 1, ctx.config, {
+    forceNew: true,
+    allowOverflow: true,
+    exattr: attrs.map((a) => ({ k: toNum(a.key ?? a.k, 0), v: toNum(a.val ?? a.v, 0) })),
+    bind: 0,
+  });
   return created ? { id: toNum(created.i2d, 0), base_id: baseId, attr_list: attrs } : null;
 }
 
@@ -554,12 +559,15 @@ export function registerGearExt(dispatch, { protocol }) {
         const { core } = ensureCore(ctx.player, ctx.config);
         const found = findStone(st, core, uid, gearId);
         if (!found) return safeReply(protocol, 12544, { code: 0, msg: "魔石不存在", id: uid, attr: [], sign });
-        const wCfg = stoneCfg(ctx.config, 2)?.[String(star)];
+        const stoneBase = found.isBag ? toNum(found.stone?.b2a3se_id, 0) : toNum(found.stone?.base_id, 0);
+        const stoneDef = stoneBase > 0 ? itemConfig(ctx.config, stoneBase) : null;
+        const realStar = Math.max(1, toNum(stoneDef?.s2t3ar ?? found.stone?.star, star));
+        const wCfg = stoneCfg(ctx.config, 2)?.[String(realStar)];
         const costs = parseGoodsStr(wCfg?.wash_cost);
         if (costs.length > 0 && !spendItems(ctx, costs)) {
           return safeReply(protocol, 12544, { code: 0, msg: "洗练材料不足", id: uid, attr: [], sign });
         }
-        const attr = rollStoneAttrs(ctx.config, st, star);
+        const attr = rollStoneAttrs(ctx.config, st, realStar);
         st.pendingWash[String(uid)] = { gear_id: gearId, after_attr: attr, sign };
         savePlayer(ctx);
         return safeReply(protocol, 12544, { code: 1, msg: "ok", id: uid, attr, sign });

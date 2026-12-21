@@ -619,11 +619,25 @@ function inspectPlayer(ctx) {
     g2u3ild_post: toInt(social.guildPost, 0),
     h2e3ro_list,
     s2h3ow: shows,
-    o2f3ficer: toInt(target?.state?.economy?.officer?.level, 0),
+    o2f3ficer: Math.max(1, toInt(target?.state?.economy?.officer?.level, 1)),
     p2o3s_list,
-    b2e3ast_list: breakdown.b2e3ast_list,
+    b2e3ast_list: (breakdown.b2e3ast_list || []).map((b, i) => ({
+      p2o3s: toInt(b.p2o3s, i + 1),
+      b2a3se_id: toInt(b.b2a3se_id ?? b.b2e3ast_id, 0),
+      s2t3ar: toInt(b.s2t3ar, 0),
+      l2e3v: toInt(b.l2e3v, 1),
+      f2c: toNum(b.f2c, 0),
+      a2w3ake: toInt(b.a2w3ake, 0),
+      seal_list: Array.isArray(b.seal_list) ? b.seal_list : [],
+    })),
     b2l3ess_stage: breakdown.b2l3ess_stage,
-    l2o3vers: breakdown.l2o3ver_list.map((l) => ({ i2d: l.i2d, s2t3ar: l.s2t3ar, l2e3v: l.l2e3v, p2o3s: l.p2o3s })),
+    l2o3vers: (breakdown.l2o3ver_list || []).map((l) => ({
+      p2o3s: toInt(l.p2o3s, 0),
+      b2a3se_id: toInt(l.b2a3se_id ?? l.i2d, 0),
+      s2t3ar: toInt(l.s2t3ar, 0),
+      l2e3v: toInt(l.l2e3v, 1),
+      c2o3lor: toInt(l.c2o3lor, 0),
+    })),
     b2a3ck_type: backType,
   };
 }
@@ -705,6 +719,7 @@ function combineHeroShards(ctx) {
     rulesById.get(rid).push(row);
   }
   const planned = [];
+  const needByUid = new Map();
   for (const entry of reqList) {
     const uid = toInt(entry?.i2d, 0);
     const count = toInt(entry?.n2u3m, 0);
@@ -715,18 +730,22 @@ function combineHeroShards(ctx) {
     const cfg = t1[String(baseId)];
     if (!cfg) return { l2i3st: [], c2o3de: 0, m2s3g: "该道具无法合成英雄" };
     const needPer = Math.max(1, toInt(cfg.n2u3m, 1));
-    if (toInt(bagIt.n2u3m, 0) < needPer * count) {
+    const accNeed = (needByUid.get(uid) || 0) + needPer * count;
+    if (toInt(bagIt.n2u3m, 0) < accNeed) {
       return { l2i3st: [], c2o3de: 0, m2s3g: "碎片数量不足" };
     }
+    needByUid.set(uid, accNeed);
     planned.push({ uid, baseId, count, needPer, cfg });
   }
   const removed = [];
   const changed = [];
   const result = [];
+  const createdHeroes = [];
   for (const p of planned) {
     let created = 0;
     const fixedHero = toInt(p.cfg.h2e3ro_id, 0);
     const pool = rulesById.get(toInt(p.cfg.r2u3le, 0)) || [];
+    const madeBases = new Map();
     for (let i = 0; i < p.count; i++) {
       let heroBase = fixedHero;
       let star = 0;
@@ -735,19 +754,37 @@ function combineHeroShards(ctx) {
         heroBase = toInt(pick?.b2a3se_id, 0);
         star = toInt(pick?.s2t3ar, 0);
       }
-      if (heroBase > 0 && addHeroByBase(ctx.config, core, heroBase, star)) {
-        created++;
+      if (heroBase > 0) {
+        const h = addHeroByBase(ctx.config, core, heroBase, star);
+        if (h) {
+          created++;
+          createdHeroes.push(h);
+          madeBases.set(heroBase, (madeBases.get(heroBase) || 0) + 1);
+        }
       }
     }
-    if (created <= 0) return { l2i3st: [], c2o3de: 0, m2s3g: "英雄配置缺失" };
+    if (created <= 0) {
+      if (createdHeroes.length === 0) return { l2i3st: [], c2o3de: 0, m2s3g: "英雄配置缺失" };
+      continue;
+    }
     removeBagItem(core, p.uid, p.needPer * created);
     const left = findBagItem(core, p.uid);
     if (left) changed.push(left);
     else removed.push({ i2d: p.uid, b2a3se_id: p.baseId });
-    result.push({ b2a3se_id: p.baseId, n2u3m: created });
+    for (const [hb, cnt] of madeBases) result.push({ b2a3se_id: hb, n2u3m: cnt });
   }
+  if (createdHeroes.length === 0) return { l2i3st: [], c2o3de: 0, m2s3g: "英雄配置缺失" };
   savePlayer(ctx);
   pushBagSync(ctx, removed, changed);
+  if (typeof ctx.send === "function") {
+    try {
+      ctx.send(12002, {
+        f2l3ag: 2,
+        l2i3st: createdHeroes.map((h) => mapHeroView(h, ctx.player, ctx.player?.state?.heroExt, ctx.player?.state?.growthExt?.gear)),
+      });
+    } catch { /* ignore */ }
+    push11101(ctx);
+  }
   return { l2i3st: result, c2o3de: 1, m2s3g: "ok" };
 }
 
@@ -801,6 +838,8 @@ function combineItems(ctx) {
     if (targetId > 0) byTarget.set(targetId, row);
   }
   const planned = [];
+  const totalMatById = new Map();
+  let totalCoin = 0;
   for (const entry of reqList) {
     const targetId = toInt(entry?.c2o3mbine_bid, 0);
     const times = toInt(entry?.n2u3m, 0);
@@ -810,10 +849,17 @@ function combineItems(ctx) {
     const matId = toInt(row.b2a3se_id, 0);
     const matNeed = Math.max(1, toInt(row.n2u3m, 1)) * times;
     const coinNeed = Math.max(0, toInt(row.c2o3in, 0)) * times;
-    if (bagCount(core, matId) < matNeed) return { c2o3de: 0, m2s3g: "材料不足" };
-    if (coinNeed > 0 && toInt(core.currency.c2o3in, 0) < coinNeed) return { c2o3de: 0, m2s3g: "金币不足" };
+    const nextMat = (totalMatById.get(matId) || 0) + matNeed;
+    const nextCoin = totalCoin + coinNeed;
+    if (bagCount(core, matId) < nextMat) return { c2o3de: 0, m2s3g: "材料不足" };
+    if (nextCoin > 0 && toInt(core.currency.c2o3in, 0) < nextCoin) return { c2o3de: 0, m2s3g: "金币不足" };
+    totalMatById.set(matId, nextMat);
+    totalCoin = nextCoin;
     planned.push({ targetId, times, matId, matNeed, coinNeed });
   }
+  const beforeMat = (core.bag.items || [])
+    .filter((it) => totalMatById.has(toInt(it.b2a3se_id, 0)))
+    .map((it) => ({ i2d: toInt(it.i2d, 0), b2a3se_id: toInt(it.b2a3se_id, 0) }));
   const changed = [];
   for (const p of planned) {
     removeBagByBase(core, p.matId, p.matNeed);
@@ -821,8 +867,14 @@ function combineItems(ctx) {
     const added = addBagItem(core, p.targetId, p.times, ctx.config, { allowOverflow: true });
     if (added) changed.push(added);
   }
+  const removed = [];
+  for (const old of beforeMat) {
+    const cur = findBagItem(core, old.i2d);
+    if (!cur) removed.push(old);
+    else if (!changed.includes(cur)) changed.push(cur);
+  }
   savePlayer(ctx);
-  pushBagSync(ctx, [], changed);
+  pushBagSync(ctx, removed, changed);
   push11101(ctx);
   return { c2o3de: 1, m2s3g: "ok" };
 }

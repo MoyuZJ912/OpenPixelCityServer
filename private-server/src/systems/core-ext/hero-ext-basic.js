@@ -23,6 +23,7 @@ import {
   heroLevelReturnRewards,
   heroStageReturnRewards,
   heroFreeResetRemaining,
+  heroView,
   readConfig,
   bagCount,
   findBagItem,
@@ -196,12 +197,22 @@ function handle12004(ctx) {
   }
 
   let refund = [];
+  const deletedList = [];
   for (const fh of fodder) {
+    for (const eq of fh.e2q3uip_list || []) {
+      const bid = toInt(eq?.b2a3se_id, 0);
+      if (bid > 0) addBagItem(core, bid, 1, ctx.config, { forceNew: true, allowOverflow: true, exattr: Array.isArray(eq.e2x3attr) ? eq.e2x3attr : [] });
+    }
+    for (const rn of fh.r2u3ne_list || []) {
+      const bid = toInt(rn?.b2a3se_id, 0);
+      if (bid > 0) addBagItem(core, bid, 1, ctx.config, { forceNew: true, allowOverflow: true, exattr: Array.isArray(rn.e2x3attr) ? rn.e2x3attr : [] });
+    }
     refund = mergeRewards(
       refund,
       heroLevelReturnRewards(ctx.config, fh.l2e3vel),
       heroStageReturnRewards(ctx.config, fh.c2a3reer, fh.s2t3age),
     );
+    deletedList.push(heroView(fh, ctx.config));
     const idx = core.heroes.list.indexOf(fh);
     if (idx >= 0) core.heroes.list.splice(idx, 1);
   }
@@ -211,6 +222,9 @@ function handle12004(ctx) {
   recalcHeroFc(hero, ctx.config);
   syncCodex(core, ext);
   savePlayerState(ctx);
+  if (deletedList.length && typeof ctx.send === "function") {
+    try { ctx.send(12002, { f2l3ag: 0, l2i3st: deletedList }); } catch { /* ignore */ }
+  }
   pushHeroUpdate(ctx, hero, 2);
 
   return replyFor(ctx, 12004, {
@@ -357,7 +371,16 @@ function handle12013(ctx) {
     targets.push(h);
   }
   let gain = [];
+  const deletedList = [];
   for (const h of targets) {
+    for (const eq of h.e2q3uip_list || []) {
+      const bid = toInt(eq?.b2a3se_id, 0);
+      if (bid > 0) addBagItem(core, bid, 1, ctx.config, { forceNew: true, allowOverflow: true, exattr: Array.isArray(eq.e2x3attr) ? eq.e2x3attr : [] });
+    }
+    for (const rn of h.r2u3ne_list || []) {
+      const bid = toInt(rn?.b2a3se_id, 0);
+      if (bid > 0) addBagItem(core, bid, 1, ctx.config, { forceNew: true, allowOverflow: true, exattr: Array.isArray(rn.e2x3attr) ? rn.e2x3attr : [] });
+    }
     const def = heroBaseDef(ctx.config, h.b2a3se_id) || {};
     const initStar = toInt(def.s2t3ar_first, toInt(h.s2t3ar, 1));
     const retRow = findReturnRow(ctx.config, initStar, toInt(h.s2t3ar, 1), toInt(h.r2e3alm, 1));
@@ -368,11 +391,15 @@ function handle12013(ctx) {
       heroLevelReturnRewards(ctx.config, h.l2e3vel),
       heroStageReturnRewards(ctx.config, h.c2a3reer, h.s2t3age),
     );
+    deletedList.push(heroView(h, ctx.config));
     const idx = core.heroes.list.indexOf(h);
     if (idx >= 0) core.heroes.list.splice(idx, 1);
   }
   if (gain.length) grantRewards(core, gain, ctx.config);
   savePlayerState(ctx);
+  if (deletedList.length && typeof ctx.send === "function") {
+    try { ctx.send(12002, { f2l3ag: 0, l2i3st: deletedList }); } catch { /* ignore */ }
+  }
   return replyFor(ctx, 12013, { c2o3de: 1, m2s3g: "遣散成功" });
 }
 

@@ -743,11 +743,11 @@ export function registerBeastExt(dispatch, { protocol }) {
         for (const entry of reqList) {
           const baseId = toNum(entry?.base_id, 0);
           const rule = mergeCfg[String(baseId)];
-          const ids = (Array.isArray(entry?.ids) ? entry.ids : []).map((x) => toNum(x?.id, 0)).filter((x) => x > 0);
+          const ids = [...new Set((Array.isArray(entry?.ids) ? entry.ids : []).map((x) => toNum(x?.id, 0)).filter((x) => x > 0))];
           if (!rule || ids.length < 2) continue;
           const items = ids.map((id) => findBagItem(core, id));
           if (items.some((it) => !it || toNum(it.b2a3se_id, 0) !== baseId)) continue;
-          if (items.some((it) => (it.e2x3attr || []).some((a) => toNum(a.key, 0) === LOCK_KEY && toNum(a.val, 0) === 1))) continue;
+          if (items.some((it) => (it.e2x3attr || []).some((a) => toNum(a.k ?? a.key, 0) === LOCK_KEY && toNum(a.v ?? a.val, 0) === 1))) continue;
           for (const id of ids) removeBagItem(core, id, 1);
           const targetBase = toNum(rule.b2a3se_id, 0);
           const attrs = rollSealAttrs(ctx.config, st, targetBase, []);

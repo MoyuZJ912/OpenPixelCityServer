@@ -388,7 +388,9 @@ export function registerGirlExt(dispatch, { protocol }) {
         const st = ensureGirlState(ctx.player, todayKey(ctx.now));
         const p = st.park;
         const lossId = toNum(ctx.data?.l2o3ss_id, 0);
-        if (lossId <= 0 || !spendItems(ctx, [{ id: lossId, num: 1 }])) {
+        const goodsData = readConfig(ctx.config, "i4t5em_cfg")?.g2o3odsData || {};
+        const giftCfg = goodsData[String(lossId)] || null;
+        if (lossId <= 40 || !giftCfg || !spendItems(ctx, [{ id: lossId, num: 1 }])) {
           return safeReply(protocol, 12825, {
             c2o3de: 0, m2s3g: "约会道具不足", l2o3ver_id: p.lover_id, f2e3el: p.feel,
             t2r3easure: p.treasure, t2r3easure_id: 0, l2o3ss_id: lossId, d2a3ily_feel: p.daily_feel,
@@ -417,6 +419,9 @@ export function registerGirlExt(dispatch, { protocol }) {
       note: "完成游园事件战斗（确定性胜利并推送 12821，未接入完整战斗模拟）",
       fn: (ctx) => {
         const st = ensureGirlState(ctx.player, todayKey(ctx.now));
+        if (!Array.isArray(st.park.events) || st.park.events.length === 0) {
+          return safeReply(protocol, 12826, { c2o3de: 0, m2s3g: "当前没有可完成的游园事件" });
+        }
         st.park.events = [];
         grantItems(ctx, [{ id: 28, num: 20 }]);
         savePlayer(ctx);
@@ -430,6 +435,11 @@ export function registerGirlExt(dispatch, { protocol }) {
       note: "游园垂钓随机奖励",
       fn: (ctx) => {
         const st = ensureGirlState(ctx.player, todayKey(ctx.now));
+        const fishLimit = 5;
+        if (toNum(st.park.fish_count, 0) >= fishLimit) {
+          return safeReply(protocol, 12828, { c2o3de: 0, m2s3g: "今日垂钓次数已用完", r2e3ward: [] });
+        }
+        st.park.fish_count = toNum(st.park.fish_count, 0) + 1;
         const pool = Object.values(playCfg(ctx.config, 2)).filter((r) => r && r.r2e3ward);
         const picked = pickWeighted(pool, st, (r) => toNum(r.w2e3ight, 1));
         const rewards = picked ? parseGoodsStr(picked.r2e3ward) : [{ id: 2, num: 1000 }];

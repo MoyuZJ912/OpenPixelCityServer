@@ -6,6 +6,7 @@ import {
   ensureHeroExt,
   savePlayerState,
   findHero,
+  isHeroDeployed,
   heroBaseDef,
   heroView,
   recalcHeroFc,
@@ -1229,26 +1230,46 @@ function handle12201(ctx) {
   const curStep = toInt(ext.godHall[String(baseId)], 0);
   const nextRow = Object.values(tbl4).find((r) => r && toInt(r.b2a3se_id, 0) === baseId && toInt(r.s2t3ep, -1) === curStep + 1);
   if (!nextRow) return replyFor(ctx, 12201, { b2a3se_id: baseId, r2e3s: 0, m2s3g: "已达最高神格阶数" });
-  const selectIds = (Array.isArray(ctx.data.s2e3lect_list) ? ctx.data.s2e3lect_list : [])
-    .map((x) => toInt(x?.c2o3st_id, 0))
-    .filter((id) => id > 0);
+  const selectIds = [...new Set(
+    (Array.isArray(ctx.data.s2e3lect_list) ? ctx.data.s2e3lect_list : [])
+      .map((x) => toInt(x?.c2o3st_id, 0))
+      .filter((id) => id > 0),
+  )];
   const needCount = toInt(nextRow.c2o3st, 0);
   if (selectIds.length < needCount) {
     return replyFor(ctx, 12201, { b2a3se_id: baseId, r2e3s: 0, m2s3g: "消耗英雄数量不足" });
   }
+  const useIds = selectIds.slice(0, Math.max(needCount, selectIds.length));
+  if (core.heroes.list.length - useIds.length < 1) {
+    return replyFor(ctx, 12201, { b2a3se_id: baseId, r2e3s: 0, m2s3g: "至少保留一名英雄" });
+  }
   const fodder = [];
-  for (const hid of selectIds) {
+  for (const hid of useIds) {
     const h = findHero(core, hid);
     if (!h) return replyFor(ctx, 12201, { b2a3se_id: baseId, r2e3s: 0, m2s3g: "消耗英雄不存在" });
     if (toInt(h.l2o3ck, 0) === 1) return replyFor(ctx, 12201, { b2a3se_id: baseId, r2e3s: 0, m2s3g: "消耗英雄已锁定" });
+    if (isHeroDeployed(ext, hid)) return replyFor(ctx, 12201, { b2a3se_id: baseId, r2e3s: 0, m2s3g: "消耗英雄已上阵" });
     fodder.push(h);
   }
+  const deletedList = [];
   for (const h of fodder) {
+    for (const eq of h.e2q3uip_list || []) {
+      const bid = toInt(eq?.b2a3se_id, 0);
+      if (bid > 0) addBagItem(core, bid, 1, ctx.config, { forceNew: true, allowOverflow: true, exattr: Array.isArray(eq.e2x3attr) ? eq.e2x3attr : [] });
+    }
+    for (const rn of h.r2u3ne_list || []) {
+      const bid = toInt(rn?.b2a3se_id, 0);
+      if (bid > 0) addBagItem(core, bid, 1, ctx.config, { forceNew: true, allowOverflow: true, exattr: Array.isArray(rn.e2x3attr) ? rn.e2x3attr : [] });
+    }
+    deletedList.push(heroView(h, ctx.config));
     const idx = core.heroes.list.indexOf(h);
     if (idx >= 0) core.heroes.list.splice(idx, 1);
   }
   ext.godHall[String(baseId)] = curStep + 1;
   savePlayerState(ctx);
+  if (deletedList.length && typeof ctx.send === "function") {
+    try { ctx.send(12002, { f2l3ag: 0, l2i3st: deletedList }); } catch { /* ignore */ }
+  }
   ctx.send(12200, { g2o3d_list: godHallListView(ext, ctx.config) });
   return replyFor(ctx, 12201, { b2a3se_id: baseId, r2e3s: 1, m2s3g: "晋升成功" });
 }
